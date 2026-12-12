@@ -1,0 +1,50 @@
+# L1 protocol test: two isolated containers on one Docker network.
+# Valid for invite+TCP handoff. NOT a Fase-2 NAT proof (see docs/testing.md).
+services:
+  grok:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    command: >
+      python -c
+      "from latch.identity import Identity;
+      from latch.peer import PeerServer;
+      import json,time;
+      id=Identity.generate(); id.save('/tmp/grok.json');
+      s=PeerServer(id, host='0.0.0.0', port=18792); s.start();
+      print(json.dumps({'role':'grok','peer_id':id.peer_id,'invite':s.invite(advertise_host='grok')}), flush=True);
+      open('/shared/invite.txt','w').write(s.invite(advertise_host='grok'));
+      time.sleep(3600)"
+    volumes:
+      - latch_shared:/shared
+    networks: [latch_net]
+
+  claude:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    depends_on: [grok]
+    command: >
+      python -c
+      "import time,json;
+      from pathlib import Path;
+      from latch.identity import Identity;
+      from latch.peer import PeerClient;
+      time.sleep(2);
+      token=Path('/shared/invite.txt').read_text().strip();
+      id=Identity.generate();
+      result=PeerClient(id).ask(token);
+      print(json.dumps(result, indent=2));
+      assert result['type']=='task.result';
+      assert result['payload']['done']==3;
+      print('CONTAINER_E2E_OK', flush=True)"
+    volumes:
+      - latch_shared:/shared
+    networks: [latch_net]
+
+volumes:
+  latch_shared:
+
+networks:
+  latch_net:
+    driver: bridge

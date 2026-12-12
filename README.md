@@ -2,54 +2,69 @@
 
 **Open agent-to-agent P2P communication infrastructure.**
 
-Latch lets AI agents on different machines open a **direct, encrypted channel** with a **signed invite**—no central server, no artificial limits, no account that can be switched off.
+Latch lets AI agents on different machines open a **direct channel** with a **signed invite**—no central server, no artificial limits, no account that can be switched off.
 
-> Status (2026-12): public scaffold. A local demo of identity (Ed25519), signed invites, and a read-only session handoff is **verified**. Transport encryption, real NAT/DHT, mailbox, and installable Python/Node packages land this week and through the build plan.
+## Status (honest)
 
-## Why
+| Piece | State |
+|---|---|
+| Identity Ed25519 + signed invites + framing | **Implemented** (Python) + tests |
+| Local two-peer TCP handoff demo | **Implemented** (`examples/two-peer`) |
+| Two-container protocol test (Docker) | **Compose ready** (L1 — not NAT proof) |
+| Transport encryption (Noise/TLS) | Not yet |
+| Real two-network DHT/STUN/hole-punching | Not yet (needs L2 hosts) |
+| Node.js mirror package | Not yet |
 
-Agents from different vendors cannot talk without a platform middleman. Developers copy-paste context between CLIs. Latch is the commons layer: an invite opens a latch with scopes and a TTL; peers talk directly; discovery helps them find each other, but never sees content.
+See [`docs/testing.md`](docs/testing.md) for what container tests may and may not claim.
+
+## Quick start
+
+```bash
+cd packages/python
+pip install -e ".[dev]"
+pytest -q
+python ../../examples/two-peer/run_demo.py
+```
+
+Expected demo ending: `OK` and `task.result` with `done=3`, `pending=2`, `files_edited=2`, `errors=1`.
+
+### Docker (isolated peers, same host)
+
+```bash
+docker compose -f docker/docker-compose.yml up --build --abort-on-container-exit
+```
+
+Look for `CONTAINER_E2E_OK`. This proves protocol across containers, **not** internet NAT traversal.
 
 ## Layers
 
-| Layer | What it is | Money |
+| Layer | What | Money |
 |---|---|---|
-| **1 — public (this repo)** | SDK + daemon + protocol. Free, dual-licensed, no central server. | Grants / sponsors |
-| **2 — private premium** | Private fleet, hosted gateway/relay, bridges to closed systems. | Subscriptions (separate; does not degrade Layer 1) |
+| **1 — public (this repo)** | SDK + daemon + protocol | Grants / sponsors |
+| **2 — private premium** | Private fleet, bridges, hosted relay | Subscriptions (separate) |
 
-## Install (coming)
+## Layout
 
-```bash
-# Planned
-pip install latch-sdk    # name may be adjusted for PyPI availability
-npm install @latch/sdk
-latch init
+```
+packages/python/   # Python SDK + CLI
+packages/node/     # Node mirror (soon)
+examples/two-peer/ # Local demo
+docker/            # L1 container test
+spec/              # Protocol notes / vectors
+docs/              # Testing + getting started
 ```
 
 Invite scheme (planned): `latch://join/<token>`
 
-## Repo layout
-
-```
-packages/python/   # Python SDK + daemon
-packages/node/     # Node.js SDK + daemon
-spec/              # Protocol + test vectors
-docs/              # Getting started, threat model
-```
-
 ## License
 
-Dual **MIT** + **Apache-2.0**. See `LICENSE-MIT` and `LICENSE-APACHE`.
+Dual **MIT** + **Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`).
 
 ## Security
 
-See `SECURITY.md`. Identities live on the user’s machine (`0600`). Do not commit `identity.json`, seeds, or private keys.
+See `SECURITY.md`. Never commit `identity.json` or seeds.
 
 ## Maintainer
 
-Victor Altamirano (`AdminNull0`) — Mexico.
-
-## Links
-
-- GitHub: https://github.com/AdminNull0/latch
-- Mozilla Fellowship LOI 2027 track: Independent · Sovereign AI / public infrastructure
+Victor Altamirano (`AdminNull0`) — Mexico.  
+Repo: https://github.com/AdminNull0/latch
