@@ -1,0 +1,7 @@
+Category,Amount USD,Justification
+Protocol and conformance engineering,28000,Extend Latch invite/handshake conformance vectors CI and verification CLI across Python and Node
+Documentation curriculum and video,8000,Reproducibility guide curriculum page and short repro video under open licenses
+CI and infrastructure,4000,GitHub Actions runners artifact storage release tagging
+Overhead 10 percent,4364,Hack Club / admin overhead within 10 percent cap
+Contingency,3636,Schedule risk for cross-lang edge cases
+Total,48000,Exploratory award request
