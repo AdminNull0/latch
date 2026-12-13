@@ -22,3 +22,8 @@
 
 - “AI agent platform”, fake users, L2 NAT done
 - Proposal text authored by LLMs
+
+## Human-ready pack
+
+See **`docs/grants/nlnet/`** (`FACTS.md`, `OUTLINE.md`, `COMPARATORS.md`, `BUDGET_SKETCH.md`, `CHECKLIST.md`).  
+Agents supply facts only; Victor writes the form answers.
