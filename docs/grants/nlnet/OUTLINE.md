@@ -64,9 +64,9 @@ Honest: Mozilla Fellowship LOI submitted 2026-12; Catalyst Exploratory draft in 
 
 ## Contact
 
-- Name: Victor Alonso Altamirano Izquierdo (or preferred)  
-- Email: your choice (validate before submit)  
+- Name: Victor Alonso Altamirano Izquierdo  
+- Email: `admin.null0@proton.me` (same inbox as token request)  
 - Type: Individual  
 - Country: Mexico  
-- Phone: yours  
-- Security token: from `token-request@nlnet.nl`
+- Phone: *(Victor pastes)*  
+- Security token: *(paste reply from `token-request@nlnet.nl`)*
