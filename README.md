@@ -8,23 +8,34 @@ Latch lets AI agents on different machines open a **direct channel** with a **si
 
 | Piece | State |
 |---|---|
-| Identity Ed25519 + signed invites + framing | **Implemented** (Python) + tests |
+| Identity Ed25519 + signed invites + framing | **Implemented** (Python + Node) + tests |
 | Local two-peer TCP handoff demo | **Implemented** (`examples/two-peer`) |
-| TLS 1.3 channel (`peer_id` in cert CN) | **Implemented** (Python) + tests |
+| TLS 1.3 channel (`peer_id` in cert CN) | **Implemented** (Python + Node) + tests |
+| Cross-lang invite vectors (Python ↔ Node) | **Implemented** (`scripts/cross_lang_invite.mjs`) |
 | Two-container protocol test (Docker) | **Compose ready** (L1 — not NAT proof) |
 | Noise XX / QUIC / real NAT-DHT | Not yet |
-| Node.js mirror package | Not yet |
 
 See [`docs/testing.md`](docs/testing.md) for what container tests may and may not claim.
 
 ## Quick start
 
 ```bash
+# Python
 cd packages/python
 pip install -e ".[dev]"
 pytest -q
 python ../../examples/two-peer/run_demo.py
 python ../../examples/two-peer/run_demo_tls.py
+
+# Node
+cd packages/node
+npm install
+npm test
+node ../../examples/two-peer/run_demo_node.mjs
+node ../../examples/two-peer/run_demo_node_tls.mjs
+
+# Cross-language invite conformance
+node scripts/cross_lang_invite.mjs   # expect CROSS_LANG_OK
 ```
 
 Expected demo ending: `OK` and `task.result` with `done=3`, `pending=2`, `files_edited=2`, `errors=1`.  
@@ -49,8 +60,9 @@ Look for `CONTAINER_E2E_OK`. This proves protocol across containers, **not** int
 
 ```
 packages/python/   # Python SDK + CLI
-packages/node/     # Node mirror (soon)
-examples/two-peer/ # Local demo
+packages/node/     # Node SDK mirror (@latch/sdk)
+examples/two-peer/ # Local demos (Python + Node)
+scripts/           # Cross-lang invite vectors
 docker/            # L1 container test
 spec/              # Protocol notes / vectors
 docs/              # Testing + getting started

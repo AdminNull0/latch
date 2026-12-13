@@ -1,0 +1,22 @@
+{
+  "name": "@latch/sdk",
+  "version": "0.1.0",
+  "description": "Latch — open agent-to-agent P2P communication (Node.js)",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "demo": "node ../../examples/two-peer/run_demo_node.mjs",
+    "demo:tls": "node ../../examples/two-peer/run_demo_node_tls.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT OR Apache-2.0",
+  "dependencies": {
+    "selfsigned": "^2.4.1"
+  }
+}

@@ -17,6 +17,7 @@ dist/
 
 # Node
 node_modules/
+packages/node/node_modules/
 npm-debug.log*
 .pnpm-store/
 
