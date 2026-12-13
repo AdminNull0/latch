@@ -10,9 +10,9 @@ Latch lets AI agents on different machines open a **direct channel** with a **si
 |---|---|
 | Identity Ed25519 + signed invites + framing | **Implemented** (Python) + tests |
 | Local two-peer TCP handoff demo | **Implemented** (`examples/two-peer`) |
+| TLS 1.3 channel (`peer_id` in cert CN) | **Implemented** (Python) + tests |
 | Two-container protocol test (Docker) | **Compose ready** (L1 — not NAT proof) |
-| Transport encryption (Noise/TLS) | Not yet |
-| Real two-network DHT/STUN/hole-punching | Not yet (needs L2 hosts) |
+| Noise XX / QUIC / real NAT-DHT | Not yet |
 | Node.js mirror package | Not yet |
 
 See [`docs/testing.md`](docs/testing.md) for what container tests may and may not claim.
@@ -24,9 +24,11 @@ cd packages/python
 pip install -e ".[dev]"
 pytest -q
 python ../../examples/two-peer/run_demo.py
+python ../../examples/two-peer/run_demo_tls.py
 ```
 
-Expected demo ending: `OK` and `task.result` with `done=3`, `pending=2`, `files_edited=2`, `errors=1`.
+Expected demo ending: `OK` and `task.result` with `done=3`, `pending=2`, `files_edited=2`, `errors=1`.  
+TLS demo uses real TLS 1.3; cleartext v1 remains local/lab-only.
 
 ### Docker (isolated peers, same host)
 
