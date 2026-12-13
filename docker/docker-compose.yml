@@ -1,20 +1,15 @@
 # L1 protocol test: two isolated containers on one Docker network.
-# Valid for invite+TCP handoff. NOT a Fase-2 NAT proof (see docs/testing.md).
+# Valid for invite+TCP/TLS handoff. NOT a Fase-2 NAT proof (docs/testing.md).
 services:
   grok:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    command: >
-      python -c
-      "from latch.identity import Identity;
-      from latch.peer import PeerServer;
-      import json,time;
-      id=Identity.generate(); id.save('/tmp/grok.json');
-      s=PeerServer(id, host='0.0.0.0', port=18792); s.start();
-      print(json.dumps({'role':'grok','peer_id':id.peer_id,'invite':s.invite(advertise_host='grok')}), flush=True);
-      open('/shared/invite.txt','w').write(s.invite(advertise_host='grok'));
-      time.sleep(3600)"
+    environment:
+      LATCH_ADVERTISE_HOST: grok
+      LATCH_PORT: "18792"
+      LATCH_ENCRYPTED: "1"
+    command: ["python", "/app/docker/grok_server.py"]
     volumes:
       - latch_shared:/shared
     networks: [latch_net]
@@ -24,20 +19,10 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     depends_on: [grok]
-    command: >
-      python -c
-      "import time,json;
-      from pathlib import Path;
-      from latch.identity import Identity;
-      from latch.peer import PeerClient;
-      time.sleep(2);
-      token=Path('/shared/invite.txt').read_text().strip();
-      id=Identity.generate();
-      result=PeerClient(id).ask(token);
-      print(json.dumps(result, indent=2));
-      assert result['type']=='task.result';
-      assert result['payload']['done']==3;
-      print('CONTAINER_E2E_OK', flush=True)"
+    environment:
+      LATCH_ENCRYPTED: "1"
+      LATCH_WAIT_TIMEOUT: "60"
+    command: ["python", "/app/docker/claude_client.py"]
     volumes:
       - latch_shared:/shared
     networks: [latch_net]
