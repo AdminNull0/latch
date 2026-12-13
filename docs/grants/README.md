@@ -6,10 +6,10 @@
 
 | Priority | Program | Deadline | Branch | Status |
 |---|---|---|---|---|
-| 0 | Mozilla Fellowship LOI | 2026-12-17 23:59 PT | (submitted separately) | Draft saved / user Submit |
-| 1 | Research Software Catalyst Exploratory | **2026-12-31** | `grant/catalyst-research` | Next apply |
-| 2 | NLnet Restack | **2027-01-03 12:00 CET** | `grant/nlnet-restack` | Prep; **human-written** proposal only |
-| 3 | Alpha-Omega | **2027-01-01 … 01-31** | `grant/alpha-omega-security` | Prep |
+| 0 | Mozilla Fellowship LOI | 2026-12-17 23:59 PT | (submitted separately) | **Submitted** Dec 2026 |
+| 1 | Research Software Catalyst Exploratory | **2026-12-31** | `grant/catalyst-research` | **Submitted** Dec 2026 |
+| 2 | NLnet Restack | **2027-01-03 12:00 CET** | `grant/nlnet-restack` | **Submitted** Dec 2026 |
+| 3 | Alpha-Omega | **2027-01-01 … 01-31** | `grant/alpha-omega-security` | **Next** — pack ready; submit on/after Jan 1 |
 | 4 | OTF Internet Freedom Fund | Rolling | `grant/otf-freedom` | Concept note |
 | 5 | GitHub Secure OSS Fund | Rolling | `grant/github-secure` | Rolling |
 
