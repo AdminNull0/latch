@@ -10,7 +10,7 @@
 | 1 | Research Software Catalyst Exploratory | **2026-12-31** | `grant/catalyst-research` | Next apply |
 | 2 | NLnet Restack | **2027-01-03 12:00 CET** | `grant/nlnet-restack` | Prep; **human-written** proposal only |
 | 3 | Alpha-Omega | **2027-01-01 … 01-31** | `grant/alpha-omega-security` | Prep |
-| 4 | OTF Internet Freedom Fund | Rolling | `grant/otf-freedom` | Concept note |
+| 4 | OTF Internet Freedom Fund | Rolling | `grant/otf-freedom` | **Next apply** — concept-note pack ready |
 | 5 | GitHub Secure OSS Fund | Rolling | `grant/github-secure` | Rolling |
 
 Skipped for now (wrong eligibility / framing): Interledger HE-only, Schmidt PhD+NYC, HRF/Btrust/Maelstrom (Bitcoin-only), EIC/NSF (wrong jurisdiction), VC equity (needs company + traction).
