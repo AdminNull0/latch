@@ -70,6 +70,10 @@ docs/              # Testing + getting started
 
 Invite scheme (planned): `latch://join/<token>`
 
+## Grants (honesty protocol)
+
+See [`docs/grants/README.md`](docs/grants/README.md). Track branches (`grant/*`) adapt **framing + real modules** per funder — never fake traction. Reproducibility notes: [`docs/reproducibility.md`](docs/reproducibility.md).
+
 ## License
 
 Dual **MIT** + **Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`).
