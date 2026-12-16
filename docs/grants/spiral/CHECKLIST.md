@@ -1,0 +1,36 @@
+# Spiral apply checklist
+
+## Before send
+
+- [ ] Victor voice-check `PROPOSAL.md` and `VIDEO_SCRIPT.md`  
+- [ ] Claims ⊆ `FACTS.md`  
+- [ ] Track = open intelligence, not bitcoin  
+- [ ] Record video **&lt;60s**, Victor on camera, English, own words  
+- [ ] Video file or unlisted link ready  
+- [ ] Disclose other Latch applications in the email  
+- [ ] Amount = **$100,000** · Duration = **12 months** · Remote · Mexico  
+
+## Send
+
+- [ ] To: `grants@spiral.xyz`  
+- [ ] From: `admin.null0@proton.me`  
+- [ ] Subject: `Spiral grant — Latch: open agent identity and capability invites`  
+- [ ] Body = `EMAIL_DRAFT.md` + proposal  
+- [ ] Attach or link video  
+- [ ] Link repo: https://github.com/AdminNull0/latch  
+- [ ] Screenshot / save sent mail  
+
+## Do
+
+- Lead with agent identity + scoped expiring invites  
+- Show the existing prototype  
+- Be honest about L0/L1 vs L2  
+- Position Latch as complementary to open agent stacks  
+
+## Don’t
+
+- Pitch bitcoin / Lightning / payments  
+- Claim users, audit, NAT success, lab logos  
+- Use OTF or BlueDot text as-is  
+- Send an AI-generated video  
+- Submit before the video exists  
