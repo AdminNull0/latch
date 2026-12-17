@@ -15,7 +15,7 @@ Spiral is already funding Goose-side work and pre-action authorization (Open Age
 - Applicant: Victor Alonso Altamirano Izquierdo (Mexico)  
 - Request: $100,000 USD · 12 months · remote  
 - Prototype: https://github.com/AdminNull0/latch  
-- Pitch video (&lt;1 min): **[INSERT VIDEO LINK OR ATTACH FILE]**
+- Pitch video (&lt;1 min): **attached** (`latch-spiral-pitch-email.mp4`; also in repo `docs/grants/spiral/`)
 
 The detailed proposal is below.
 
