@@ -1,26 +1,36 @@
-# Spiral pitch video — script for Victor
+# Spiral pitch video — phrase takes for Victor
 
-**Rules from Spiral:** under one minute; you, in your own words; passion, competence, commitment. Record on a phone or webcam. Face visible. English. No AI voice.
+**Rules from Spiral:** under one minute; you, in your own words; passion, competence, commitment. Face visible. English. No AI voice.
 
-Target: **50–55 seconds**. Speak naturally; do not read like a slide.
+**How we do this:** you record **one phrase per take**. Same seat, light, and clothes. Leave ~1s silence before and after each line. I cut and join into one final `latch-spiral-pitch.mp4` (~50–55s).
 
-**Spoken pitch rule:** no crypto jargon out loud (no “Ed25519”, “TLS CN”, “CROSS_LANG_OK”, “L0/L1”). Keep it human. Technical detail lives in the written proposal.
+**Spoken pitch rule:** no crypto jargon out loud. Keep it human. Technical detail lives in the written proposal.
 
 ---
 
-## Spoken script
+## Takes (record each as a separate clip)
 
-Hi, I’m Victor Altamirano, from Mexico. I built Latch.
+| # | Say this (stop at the period) | ~sec |
+|---|-------------------------------|------|
+| **1** | Hi, I’m Victor Altamirano, from Mexico. I built Latch. | 5 |
+| **2** | Spiral already funds open agents — Goose, local setups, and tools that check what an agent may do before it acts. | 9 |
+| **3** | What’s still thin is the handoff: how one agent proves who it is to another, and how a short-lived right moves without a vendor account or a paste anyone can copy. | 12 |
+| **4** | Latch is open-source and free. Two peers prove who they are, open a private channel, and pass a signed invite with clear limits and an expiry. | 11 |
+| **5** | You can clone the repo and run the tests today. It’s early — lab level, not a production mesh — and I don’t claim a Goose or Passport plug-in yet. | 11 |
+| **6** | This grant is twelve months to harden that handoff, ship a clear demo, measure real networks honestly, and show Latch next to policy checks — so open agents can pass rights without a closed bus. | 14 |
+| **7** | That’s the work. | 2 |
 
-Spiral is already funding open agents — things like Goose, local deployments, and work that checks what an agent is allowed to do before it acts. What’s still thin is the handoff between machines: how one agent proves who it is to another, and how a short-lived right moves without a vendor account or a paste anyone can copy.
+**Budget:** ~64s raw → after trims ≈ **50–55s**. If a take runs long, redo that take only; don’t re-record everything.
 
-Latch is open-source, free to use, in Python and Node. Two peers prove who they are, open an encrypted channel, and pass a signed invite that is limited in what it allows and when it expires.
+---
 
-You can clone the repo and run the tests today. It’s still early — lab and container level, not a production mesh, and I don’t claim hard network traversal yet. I also don’t claim a Goose or Passport integration today.
+## Recording tips
 
-This grant is twelve months to harden that handoff layer, ship a clear demo of a scoped tool right, measure real networks honestly, and show how Latch can sit next to policy checks — so open agents can pass capabilities without a closed bus.
-
-That’s the work.
+- Phone vertical or horizontal is fine — **pick one and stick to it** for all takes  
+- Face in frame; look at the lens, not the script  
+- Natural voice — not a slide read  
+- If you stumble, stop and re-do **that take only**  
+- Name files loosely: `01.mp4`, `02.mp4`, … or send in order  
 
 ---
 
@@ -33,6 +43,6 @@ That’s the work.
 - That Latch already integrates Goose, OAP, MCP, or ACP  
 - That Latch replaces Open Agent Passport  
 
-## After recording
+## After you send the clips
 
-Save as `latch-spiral-pitch.mp4` (or unlisted YouTube). Put the link or attach it in the email. Do not send the application without it.
+I edit → one continuous `latch-spiral-pitch.mp4` → then we attach/link it in the Spiral email. Do not send the application without the final video.
