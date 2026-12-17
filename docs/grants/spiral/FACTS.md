@@ -31,7 +31,9 @@
 
 ## Why this matches Spiral’s open-intelligence security list
 
-Open agents need a way to say **who the other peer is** and **what it is allowed to do next**, for how long. Today that often rides vendor accounts, closed buses, and copy-paste. Latch already implements the Layer-1 primitive: cryptographic identity + scoped expiring invites over TLS. Spiral funding would turn that lab/L1 prototype into documented, installable, honestly measured infrastructure. That is a security public good for open agents. It is not a claim that alignment is solved.
+Spiral’s live AI grantees already cover Goose deployments, Goose team tooling, MCP identity bridges, and Open Agent Passport (pre-action authorization). What remains thin is the **peer handoff**: cryptographic identity between machines plus a signed scoped expiring invite, without a vendor hub.
+
+Latch already implements that Layer-1 primitive at lab/L1. It does **not** replace OAP’s “may this tool call run?” check, and it does **not** yet integrate Goose/MCP/OAP. Spiral funding would harden and package the handoff layer so open-agent builders can use it next to those projects.
 
 ## Other funding (disclose)
 

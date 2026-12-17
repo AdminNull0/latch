@@ -7,13 +7,18 @@
 - **Branch:** `grant/spiral-ai`  
 - **Track:** Open intelligence (AI), **not** bitcoin  
 
-## Fit (honest)
+## Fit vs live AI grantees (honest)
 
-Spiral funds open-source, non-commercial public goods. On the open-intelligence side they want projects that make open models, tools, and **agents** more useful, more open, and **more secure**. Their security list includes privacy guarantees, agent sandboxing, **open identity and authentication standards**, and **cryptographic attestation**.
+Spiral’s AI filter currently shows a small set of grantees. Pattern:
 
-Latch’s allowed angle is that security primitive: an open peer channel where agents prove identity and pass **signed, scoped, expiring** capability invites, without a mandatory vendor hub.
+| Grantee / project | Layer they cover |
+|---|---|
+| Goose In A Pond (Jerry / Jarida) | Local Goose deployment |
+| GooseBot (Abhijay Jain) | Goose team workflows |
+| Larry McCay | MCP / OIDC identity bridges |
+| Open Agent Passport / APort (Uchi Uchibeke) | Pre-action authorization — **may this tool call run?** |
 
-Latch is complementary to Spiral’s own OI-KIT / Goose / Mesh LLM work. It is a capability-handoff channel, not another agent harness.
+Latch’s fit is the missing **peer handoff** layer: **who is the peer**, and **what signed invite did they present**, over a server-optional channel. Complementary to OAP, not a replacement. Complementary to Goose, not another agent harness.
 
 ## Allowed claims today
 
@@ -22,11 +27,13 @@ Latch is complementary to Spiral’s own OI-KIT / Goose / Mesh LLM work. It is a
 - Docker L1 same-host protocol check (`CONTAINER_E2E_OK`)  
 - Dual MIT OR Apache-2.0 · public repo · no Layer-1 telemetry by default  
 - Honest L0 / L1 / L2 testing labels  
+- Positioning next to Goose / OAP as complementary infrastructure  
 
 ## Forbidden claims
 
 - Bitcoin, Lightning, payments, or “agents paying each other” as the funded core  
-- Replacing OI-KIT, Goose, MCP, or ACP  
+- Replacing OI-KIT, Goose, MCP, ACP, or Open Agent Passport  
+- Existing Goose / OAP / MCP integration (none yet)  
 - Measured two-network NAT success, field users, completed audit, lab partnerships  
 - “Latch makes AI safe / aligned / catastrophic-risk-proof”  
 - Cloning the OTF journalist/censorship pitch or the BlueDot catastrophic-risk pitch  

@@ -22,15 +22,17 @@
 
 ## Do
 
-- Lead with agent identity + scoped expiring invites  
+- Lead with **peer handoff** next to Goose / Open Agent Passport  
+- Say clearly: OAP = may this tool call run; Latch = who is the peer + what invite  
 - Show the existing prototype  
-- Be honest about L0/L1 vs L2  
-- Position Latch as complementary to open agent stacks  
+- Be honest about L0/L1 vs L2 and **no** Goose/OAP integration yet  
+- Keep the video under 60s, Victor on camera  
 
 ## Don’t
 
 - Pitch bitcoin / Lightning / payments  
-- Claim users, audit, NAT success, lab logos  
+- Claim Latch replaces OAP or Goose  
+- Claim users, audit, NAT success, lab logos, or existing integrations  
 - Use OTF or BlueDot text as-is  
 - Send an AI-generated video  
 - Submit before the video exists  
