@@ -4,26 +4,29 @@
 
 Target: **50–55 seconds**. Speak naturally; do not read like a slide.
 
+**Spoken pitch rule:** no crypto jargon out loud (no “Ed25519”, “TLS CN”, “CROSS_LANG_OK”, “L0/L1”). Keep it human. Technical detail lives in the written proposal.
+
 ---
 
 ## Spoken script
 
 Hi, I’m Victor Altamirano, from Mexico. I built Latch.
 
-Spiral is already funding open agents — Goose, local deployments, and work like Open Agent Passport that checks what an agent may do before a tool call. What’s still thin is the peer handoff: how one agent proves who it is to another, and how a short-lived right moves between machines without a vendor account or a paste.
+Spiral is already funding open agents — things like Goose, local deployments, and work that checks what an agent is allowed to do before it acts. What’s still thin is the handoff between machines: how one agent proves who it is to another, and how a short-lived right moves without a vendor account or a paste anyone can copy.
 
-Latch is an open MIT and Apache SDK in Python and Node. Peers prove identity with Ed25519, open TLS with the peer id in the certificate, and pass a signed invite that is scoped and expires.
+Latch is open-source, free to use, in Python and Node. Two peers prove who they are, open an encrypted channel, and pass a signed invite that is limited in what it allows and when it expires.
 
-You can clone the repo and run the tests today. That’s lab and container-level — not a production mesh, and I don’t claim NAT yet. I also don’t claim a Goose or Passport integration today.
+You can clone the repo and run the tests today. It’s still early — lab and container level, not a production mesh, and I don’t claim hard network traversal yet. I also don’t claim a Goose or Passport integration today.
 
-This grant is twelve months to harden that handoff layer, ship a scoped tool-right demo, measure two networks honestly, and publish how Latch can sit next to policy checks — so open agents can pass capabilities without a closed bus.
+This grant is twelve months to harden that handoff layer, ship a clear demo of a scoped tool right, measure real networks honestly, and show how Latch can sit next to policy checks — so open agents can pass capabilities without a closed bus.
 
 That’s the work.
 
 ---
 
-## Do not say
+## Do not say (spoken)
 
+- Ed25519, TLS CN, peer_id, CROSS_LANG_OK, L0/L1/L2, PyPI/npm  
 - Bitcoin, Lightning, payments  
 - “We solve alignment / AI safety / catastrophic risk”  
 - Field users, lab partners, successful NAT  

@@ -26,7 +26,7 @@
 - Say clearly: OAP = may this tool call run; Latch = who is the peer + what invite  
 - Show the existing prototype  
 - Be honest about L0/L1 vs L2 and **no** Goose/OAP integration yet  
-- Keep the video under 60s, Victor on camera  
+- Keep the video under 60s, Victor on camera, **no crypto jargon out loud** (no Ed25519 / TLS CN / etc.)  
 
 ## Don’t
 
