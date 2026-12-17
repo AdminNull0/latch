@@ -5,7 +5,8 @@
 - [ ] Victor voice-check `PROPOSAL.md` and `VIDEO_SCRIPT.md`  
 - [ ] Claims ⊆ `FACTS.md`  
 - [ ] Track = open intelligence, not bitcoin  
-- [ ] Record phrase takes (VIDEO_SCRIPT.md) → edit into one **&lt;60s** video, Victor on camera, English  
+- [x] Record phrase takes → edit into one **&lt;60s** video + burned-in English subs  
+      → `docs/grants/spiral/latch-spiral-pitch.mp4` (+ `Videos/`) ~52s + `.srt` sidecar  
 - [ ] Video file or unlisted link ready  
 - [ ] Disclose other Latch applications in the email  
 - [ ] Amount = **$100,000** · Duration = **12 months** · Remote · Mexico  

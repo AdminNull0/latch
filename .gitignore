@@ -31,3 +31,4 @@ Thumbs.db
 # Logs / local
 .logs/
 *.log
+docs/grants/spiral/_preview/

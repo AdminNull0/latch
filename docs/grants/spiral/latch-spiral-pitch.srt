@@ -1,0 +1,75 @@
+﻿1
+00:00:00,100 --> 00:00:02,950
+Hi, I'm Victor Altamirano, from Mexico.
+
+2
+00:00:03,400 --> 00:00:04,750
+I built Latch.
+
+3
+00:00:05,200 --> 00:00:09,000
+Spiral already funds open agents,
+like Goose and local tools.
+
+4
+00:00:09,300 --> 00:00:13,100
+Those tools check what an agent can do
+before it acts.
+
+5
+00:00:13,200 --> 00:00:13,900
+That's good.
+
+6
+00:00:14,200 --> 00:00:16,600
+What's missing is the handoff between machines —
+
+7
+00:00:16,600 --> 00:00:20,000
+who is who, and how a short right moves safely.
+
+8
+00:00:20,200 --> 00:00:22,200
+Latch is open source and free.
+
+9
+00:00:22,300 --> 00:00:24,400
+Two peers prove who they are,
+
+10
+00:00:24,400 --> 00:00:26,000
+open a private channel,
+
+11
+00:00:26,000 --> 00:00:30,100
+and pass a signed invite with clear limits
+and an expiry.
+
+12
+00:00:30,200 --> 00:00:33,150
+You can clone the repo and run the tests today.
+
+13
+00:00:33,200 --> 00:00:35,700
+It's early — lab level, not production.
+
+14
+00:00:35,800 --> 00:00:38,800
+I don't claim a Goose or Passport integration yet.
+
+15
+00:00:38,800 --> 00:00:42,000
+This grant is 12 months to make that handoff solid,
+
+16
+00:00:42,000 --> 00:00:45,400
+ship a clear demo, and test real networks honestly.
+
+17
+00:00:46,900 --> 00:00:50,500
+So open agents can share rights
+without a closed system.
+
+18
+00:00:50,400 --> 00:00:51,500
+That's the work.
