@@ -8,14 +8,19 @@ Latch is an open agent-to-agent P2P SDK: **Ed25519 identity**, **signed scoped e
 - Node **22+** (optional, for the Node SDK / cross-lang check)
 - Git
 
-## 1. Install Python SDK (editable)
+## 1. Run tests without a host install
+
+Prefer `PYTHONPATH` (no `pip install` on the machine):
 
 ```bash
 git clone https://github.com/AdminNull0/latch.git
-cd latch/packages/python
-pip install -e ".[dev]"
-pytest -q
+cd latch
+export PYTHONPATH="$PWD/packages/python/src"   # Windows PowerShell: $env:PYTHONPATH = "$PWD\packages\python\src"
+cd packages/python
+python -m pytest -q
 ```
+
+Optional for end users who publish locally: `pip install -e ".[dev]"` inside a **project venv** — not a global host install.
 
 ## 2. Classic two-peer demo
 

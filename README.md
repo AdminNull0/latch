@@ -32,19 +32,20 @@ bash scripts/quickstart.sh
 Or manually:
 
 ```bash
-cd packages/python
-pip install -e ".[dev]"
-pytest -q
+# Python — PYTHONPATH, no host pip (see docs/getting-started.md)
+export PYTHONPATH="$PWD/packages/python/src"
+cd packages/python && python -m pytest -q
 python ../../examples/two-peer/run_demo_tls.py
 python ../../examples/scoped-handoff/run_demo.py   # expect SCOPED_HANDOFF_OK
 
-cd ../node
-npm install && npm test
+# Node — npm inside the package tree only
+cd ../node && npm install && npm test
 node ../../examples/scoped-handoff/run_demo_node.mjs
 
 # Cross-language invite conformance
 node ../../scripts/cross_lang_invite.mjs   # expect CROSS_LANG_OK
 ```
+
 
 ### What the scoped demo proves
 
