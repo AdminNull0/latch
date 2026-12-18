@@ -2,25 +2,30 @@
 
 **Rule:** one protocol, many *true* angles. No fake users, no invented tech, no contradictory claims across funders.
 
-## Deadline order (actionable, MX-eligible, Layer-1)
+## Deadline order (actionable, MX-eligible)
 
-| Priority | Program | Deadline | Branch | Status |
-|---|---|---|---|---|
-| 0 | Mozilla Fellowship LOI | 2026-12-17 23:59 PT | (submitted separately) | Draft saved / user Submit |
-| 1 | Research Software Catalyst Exploratory | **2026-12-31** | `grant/catalyst-research` | Next apply |
-| 2 | NLnet Restack | **2027-01-03 12:00 CET** | `grant/nlnet-restack` | Prep; **human-written** proposal only |
-| 3 | Alpha-Omega | **2027-01-01 … 01-31** | `grant/alpha-omega-security` | Prep |
-| 4 | OTF Internet Freedom Fund | Rolling | `grant/otf-freedom` | Concept note |
-| 5 | GitHub Secure OSS Fund | Rolling | `grant/github-secure` | Rolling |
+| Priority | Program | Deadline | Status |
+|---|---|---|---|
+| — | Mozilla Fellowship LOI | 2026-12-17 | Submitted |
+| — | Catalyst Exploratory | 2026-12-31 | Prep / draft |
+| — | NLnet Restack | 2027-01-03 | Prep (human voice) |
+| — | OTF Internet Freedom Fund CN | Rolling | Submitted |
+| — | BlueDot Seed | — | Submitted |
+| — | Spiral | — | Submitted 2026-12-17 |
+| **done** | **Chainguard Maintainers** | Rolling (~5d review) | **SENT 2026-12-18** (in-kind) |
+| **done** | **OTF Security Lab** | Rolling | **SENT 2026-12-18** `#24833` |
+| next | Alpha-Omega Q1 | **2027-01-01 … 01-31** | Pack ready — submit on/after Jan 1 |
+| **done** | **Filecoin ProPGF RFP 3** | Rolling (review from 7 Jan) | **SENT 2026-12-18** `APP-I6POA42Z-A5RXAL` |
+| watch | GitHub Secure OSS | Rolling | Needs traction |
 
-Skipped for now (wrong eligibility / framing): Interledger HE-only, Schmidt PhD+NYC, HRF/Btrust/Maelstrom (Bitcoin-only), EIC/NSF (wrong jurisdiction), VC equity (needs company + traction).
+Skipped: Interledger HE-only, Schmidt PhD+NYC, Bitcoin-only funds, EIC/NSF, Devpost/Hackster/ETHGlobal/Superteam, MOSS (hiatus), FLOSS/fund (needs widespread use).
 
-## Branch contract
+## Packs in this folder
 
-Each `grant/*` branch must include:
-
-1. `docs/grants/<TRACK>.md` — fit, **allowed claims**, **forbidden claims**, deliverables, budget sketch
-2. Only **real** code/docs adaptations for that angle
-3. Pointer back to `main` as the canonical protocol
+- `chainguard/` — Maintainers Team plan (sent)
+- `otf-security-lab/` — audit request (sent `#24833`)
+- `alpha-omega/` — Q1 2027 intake draft
+- `filecoin-rfp3/` — UCAN/agent RFP 3 draft (honest Latch ≠ UCAN today)
+- `OTF.md`, `CATALYST*.md`, `NLNET.md`, `ALPHA_OMEGA.md`, `GITHUB_SECURE.md`, `spiral/`
 
 `main` stays the neutral public SDK.

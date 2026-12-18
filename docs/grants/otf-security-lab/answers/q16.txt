@@ -1,0 +1,5 @@
+Repository: https://github.com/AdminNull0/latch
+Threat model: https://github.com/AdminNull0/latch/blob/main/docs/threat-model.md
+Security policy: https://github.com/AdminNull0/latch/blob/main/SECURITY.md
+Getting started / testing: https://github.com/AdminNull0/latch/blob/main/docs/getting-started.md
+Related: OTF Internet Freedom Fund concept note already submitted for the same project (this Security Lab request is for audit/design review, not stipend).

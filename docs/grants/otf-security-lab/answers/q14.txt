@@ -1,0 +1,6 @@
+Priority order for this engagement:
+1) Cryptographic / architecture review of the invite capability model (signature binding, expiry, scopes, replay).
+2) TLS identity binding (CN=peer_id) and mutual-auth gaps / secure defaults.
+3) Framing and cross-language parser divergence (Python ↔ Node).
+4) Scope enforcement paths on client and server (v0.2.0).
+Prefer design review now given pre-1.0 maturity; follow-on code review after critical findings are addressed. Living threat model: https://github.com/AdminNull0/latch/blob/main/docs/threat-model.md
