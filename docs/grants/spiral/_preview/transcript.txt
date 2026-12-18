@@ -1,0 +1,19 @@
+[   0.3-   5.3] Hi, I'm Victor Altamirano from Mexico, I built Latch.
+[   5.3-  11.5] Spiral already funds open agents, goose, local setups, and tools that checks what an agent
+[  11.5-  13.9] may do before it acts.
+[  13.9-  16.0] What's the still thing in the handout?
+[  16.0-  23.4] How one agent proves who is, how one agent proves who is it to another.
+[  23.4-  29.6] How one agent, how one agent proves who is it, who it is.
+[  29.6-  34.6] How one agent proves who is it to another.
+[  34.6-  38.1] How one agent proves who it is to another.
+[  38.1-  49.7] And how a short live ride moves without a vendor account or a paste anyone can't copy.
+[  49.7-  56.3] Latch its open source and free to pierce proof who they are, open a private channel, and pass
+[  56.3-  62.2] a sign invite with clear limits and an expiry.
+[  62.2-  66.3] How you can clone the repo and run the test today.
+[  66.3-  73.7] You can clone the repo and run the test today, it's early, it's early, lab level, not a production
+[  73.7-  81.5] mesh and I don't claim a goose or passport plug-in in yet.
+[  81.5-  86.9] You can clone the repo and run the test today, it's early, lab level, not a production mesh
+[  86.9-  91.8] and I don't claim a goose or passport plug-in yet.
+[  91.8-  97.2] This grant, this grant, it's 12 months to harden that kind of.
+[  97.2- 103.3] Ship a clear demo, measure real network honestly, and show latch next to policy checks.
+[ 103.3- 107.8] So open agents can power rides without a close bus.

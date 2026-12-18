@@ -1,0 +1,32 @@
+[Script Info]
+Title: Latch Spiral Pitch
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,52,&H00FFFFFF,&H000000FF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,3,0,0,2,80,80,64,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.10,0:00:02.95,Default,,0,0,0,,Hi, I'm Victor Altamirano, from Mexico.
+Dialogue: 0,0:00:03.40,0:00:04.75,Default,,0,0,0,,I built Latch.
+Dialogue: 0,0:00:05.20,0:00:09.00,Default,,0,0,0,,Spiral already funds open agents,\Nlike Goose and local tools.
+Dialogue: 0,0:00:09.30,0:00:13.10,Default,,0,0,0,,Those tools check what an agent can do\Nbefore it acts.
+Dialogue: 0,0:00:13.20,0:00:13.90,Default,,0,0,0,,That's good.
+Dialogue: 0,0:00:14.20,0:00:16.60,Default,,0,0,0,,What's missing is the handoff between machines —
+Dialogue: 0,0:00:16.60,0:00:20.00,Default,,0,0,0,,who is who, and how a short right moves safely.
+Dialogue: 0,0:00:20.20,0:00:22.20,Default,,0,0,0,,Latch is open source and free.
+Dialogue: 0,0:00:22.30,0:00:24.40,Default,,0,0,0,,Two peers prove who they are,
+Dialogue: 0,0:00:24.40,0:00:26.00,Default,,0,0,0,,open a private channel,
+Dialogue: 0,0:00:26.00,0:00:30.10,Default,,0,0,0,,and pass a signed invite with clear limits\Nand an expiry.
+Dialogue: 0,0:00:30.20,0:00:33.15,Default,,0,0,0,,You can clone the repo and run the tests today.
+Dialogue: 0,0:00:33.20,0:00:35.70,Default,,0,0,0,,It's early — lab level, not production.
+Dialogue: 0,0:00:35.80,0:00:38.80,Default,,0,0,0,,I don't claim a Goose or Passport integration yet.
+Dialogue: 0,0:00:38.80,0:00:42.00,Default,,0,0,0,,This grant is 12 months to make that handoff solid,
+Dialogue: 0,0:00:42.00,0:00:45.40,Default,,0,0,0,,ship a clear demo, and test real networks honestly.
+Dialogue: 0,0:00:46.90,0:00:50.50,Default,,0,0,0,,So open agents can share rights\Nwithout a closed system.
+Dialogue: 0,0:00:50.40,0:00:51.50,Default,,0,0,0,,That's the work.
