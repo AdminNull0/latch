@@ -17,6 +17,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
 
+from .errors import Err
+
 
 class InviteError(ValueError):
     """Invite verification failed."""
@@ -94,7 +96,6 @@ class Identity:
         try:
             os.chmod(path, 0o600)
         except OSError:
-            # Windows may not support POSIX modes; best-effort only.
             pass
 
     def sign(self, message: bytes) -> bytes:
@@ -138,44 +139,44 @@ def verify_invite(
     now_ts = int(time.time() if now is None else now)
     parts = token.split(".")
     if len(parts) != 2:
-        raise InviteError("token mal formado")
+        raise InviteError(Err.MALFORMED_TOKEN)
     try:
         payload_bytes = _b64url_decode(parts[0])
         signature = _b64url_decode(parts[1])
         payload = json.loads(payload_bytes.decode("utf-8"))
-    except Exception as exc:  # noqa: BLE001 — map all decode/parse failures
-        raise InviteError("token mal formado") from exc
+    except Exception as exc:  # noqa: BLE001
+        raise InviteError(Err.MALFORMED_TOKEN) from exc
 
     public_key_b64 = payload.get("public_key")
     peer_id = payload.get("peer_id")
     if not isinstance(public_key_b64, str) or not isinstance(peer_id, str):
-        raise InviteError("token mal formado")
+        raise InviteError(Err.MALFORMED_TOKEN)
 
     try:
         public_key_bytes = _b64_std_decode(public_key_b64)
     except Exception as exc:  # noqa: BLE001
-        raise InviteError("token mal formado") from exc
+        raise InviteError(Err.MALFORMED_TOKEN) from exc
 
     if peer_id_from_public_key(public_key_bytes) != peer_id:
-        raise InviteError("peer_id no corresponde a la clave pública")
+        raise InviteError(Err.PEER_MISMATCH)
 
     try:
         Ed25519PublicKey.from_public_bytes(public_key_bytes).verify(signature, payload_bytes)
     except (InvalidSignature, ValueError) as exc:
-        raise InviteError("firma inválida") from exc
+        raise InviteError(Err.INVALID_SIGNATURE) from exc
 
     expires = payload.get("expires")
     if not isinstance(expires, int) or expires <= now_ts:
-        raise InviteError("token expirado")
+        raise InviteError(Err.TOKEN_EXPIRED)
 
     scopes = payload.get("scopes")
     if not isinstance(scopes, list):
-        raise InviteError("token mal formado")
+        raise InviteError(Err.MALFORMED_TOKEN)
     if required_scope is not None and required_scope not in scopes:
-        raise InviteError(f"alcance '{required_scope}' no concedido")
+        raise InviteError(Err.scope_not_granted(required_scope))
 
     address = payload.get("address")
     if not isinstance(address, dict) or "host" not in address or "port" not in address:
-        raise InviteError("token mal formado")
+        raise InviteError(Err.MALFORMED_TOKEN)
 
     return payload

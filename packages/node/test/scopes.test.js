@@ -25,3 +25,32 @@ test('scoped invite allows echo denies session', async () => {
     await server.stop()
   }
 })
+
+test('peer session runs multiple asks', async () => {
+  const operator = Identity.generate()
+  const agent = Identity.generate()
+  const server = new PeerServer(operator, { host: '127.0.0.1', port: 0, encrypted: true })
+  await server.start()
+  try {
+    const token = server.invite({
+      advertiseHost: '127.0.0.1',
+      scopes: ['tool.echo', 'session.read'],
+      ttlSeconds: 60,
+    })
+    const client = new PeerClient(agent, { encrypted: true })
+    const sess = client.session(token)
+    await sess.open()
+    try {
+      const echo = await sess.ask('tool.echo', { args: { x: true } })
+      const summary = await sess.ask('get_session_summary')
+      assert.equal(echo.type, 'task.result')
+      assert.equal(echo.payload.echo.x, true)
+      assert.equal(summary.type, 'task.result')
+      assert.equal(summary.payload.done, 3)
+    } finally {
+      await sess.close()
+    }
+  } finally {
+    await server.stop()
+  }
+})

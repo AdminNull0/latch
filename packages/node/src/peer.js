@@ -3,7 +3,7 @@ import net from 'node:net'
 import tls from 'node:tls'
 import { randomUUID } from 'node:crypto'
 import { readFrame, writeFrame } from './framing.js'
-import { Identity, InviteError, createInvite, verifyInvite } from './identity.js'
+import { Identity, InviteError, Err, createInvite, verifyInvite } from './identity.js'
 import { requiredScopeForTask } from './scopes.js'
 import { buildTlsMaterial, peerIdFromTlsSocket } from './tlsutil.js'
 
@@ -88,7 +88,7 @@ export class PeerServer {
       const hello = await readFrame(socket)
       const token = hello?.invite
       if (typeof token !== 'string') {
-        writeFrame(socket, { type: 'error', error: 'token mal formado' })
+        writeFrame(socket, { type: 'error', error: Err.MALFORMED_TOKEN })
         return
       }
       let payload
@@ -99,7 +99,7 @@ export class PeerServer {
         return
       }
       if (payload.peer_id !== this.identity.peerId) {
-        writeFrame(socket, { type: 'error', error: 'firma inválida' })
+        writeFrame(socket, { type: 'error', error: Err.INVALID_SIGNATURE })
         return
       }
       const grantedScopes = Array.isArray(payload.scopes) ? payload.scopes : []
@@ -161,17 +161,22 @@ export class PeerServer {
   }
 }
 
-export class PeerClient {
-  constructor(identity, { encrypted = false } = {}) {
+export class PeerSession {
+  constructor(identity, token, { encrypted = false, timeout = 10000 } = {}) {
     this.identity = identity
+    this.token = token
     this.encrypted = encrypted
+    this.timeout = timeout
+    this.invite = verifyInvite(token)
+    this.scopes = Array.isArray(this.invite.scopes) ? [...this.invite.scopes] : []
+    this.remotePeerId = this.invite.peer_id
+    this._socket = null
   }
 
-  async ask(token, { task = 'get_session_summary', args = null, timeout = 10000 } = {}) {
-    const need = requiredScopeForTask(task)
-    const payload = verifyInvite(token, { requiredScope: need })
-    const host = payload.address.host
-    const port = Number(payload.address.port)
+  async open() {
+    if (this._socket) return
+    const host = this.invite.address.host
+    const port = Number(this.invite.address.port)
     const socket = await new Promise((resolve, reject) => {
       const onErr = (e) => reject(e)
       let sock
@@ -189,38 +194,79 @@ export class PeerClient {
           resolve(sock)
         })
       }
-      sock.setTimeout(timeout)
+      sock.setTimeout(this.timeout)
       sock.on('error', onErr)
       sock.on('timeout', () => reject(new Error('timeout')))
     })
     try {
       if (this.encrypted) {
         const bound = peerIdFromTlsSocket(socket)
-        if (bound !== payload.peer_id) throw new InviteError('peer_mismatch')
+        if (bound !== this.remotePeerId) throw new InviteError(Err.PEER_MISMATCH)
       }
       writeFrame(socket, {
         type: 'hello',
         peer_id: this.identity.peerId,
         public_key: this.identity.publicKeyB64(),
-        invite: token,
+        invite: this.token,
       })
       const helloOk = await readFrame(socket)
       if (helloOk.type === 'error') throw new InviteError(String(helloOk.error))
-      if (helloOk.peer_id !== payload.peer_id) throw new InviteError('peer_mismatch')
-      const taskPayload = { task }
-      if (args != null) taskPayload.args = args
-      writeFrame(socket, {
-        id: randomUUID(),
-        type: 'task.request',
-        payload: taskPayload,
-        from: this.identity.peerId,
-        to: payload.peer_id,
-      })
-      const result = await readFrame(socket)
-      writeFrame(socket, { type: 'close' })
-      return result
-    } finally {
+      if (helloOk.peer_id !== this.remotePeerId) throw new InviteError(Err.PEER_MISMATCH)
+      this._socket = socket
+    } catch (e) {
       socket.destroy()
+      throw e
+    }
+  }
+
+  async ask(task = 'get_session_summary', { args = null } = {}) {
+    if (!this._socket) throw new Error('session not open')
+    const need = requiredScopeForTask(task)
+    if (!this.scopes.includes(need)) throw new InviteError(Err.scopeNotGranted(need))
+    const taskPayload = { task }
+    if (args != null) taskPayload.args = args
+    writeFrame(this._socket, {
+      id: randomUUID(),
+      type: 'task.request',
+      payload: taskPayload,
+      from: this.identity.peerId,
+      to: this.remotePeerId,
+    })
+    return readFrame(this._socket)
+  }
+
+  async close() {
+    const sock = this._socket
+    this._socket = null
+    if (!sock) return
+    try {
+      writeFrame(sock, { type: 'close' })
+    } catch {
+      /* ignore */
+    }
+    sock.destroy()
+  }
+}
+
+export class PeerClient {
+  constructor(identity, { encrypted = false } = {}) {
+    this.identity = identity
+    this.encrypted = encrypted
+  }
+
+  session(token, { timeout = 10000 } = {}) {
+    return new PeerSession(this.identity, token, { encrypted: this.encrypted, timeout })
+  }
+
+  async ask(token, { task = 'get_session_summary', args = null, timeout = 10000 } = {}) {
+    const need = requiredScopeForTask(task)
+    verifyInvite(token, { requiredScope: need })
+    const sess = this.session(token, { timeout })
+    await sess.open()
+    try {
+      return await sess.ask(task, { args })
+    } finally {
+      await sess.close()
     }
   }
 }

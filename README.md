@@ -9,7 +9,9 @@ Latch lets AI agents on different machines open a **direct channel** with a **si
 | Piece | State |
 |---|---|
 | Identity Ed25519 + signed invites + framing | **Implemented** (Python + Node) + tests |
-| Scoped task rights (`tool.*` / `session.read`) | **Implemented** — enforced client + server |
+| Scoped task rights (`tool.*` / `session.read`) | **Implemented** — enforced client + server (`0.2.0`) |
+| Multi-task `PeerSession` (one hello, many asks) | **Implemented** (Python + Node) |
+| Threat model v1 (living, not an audit) | **Published** (`docs/threat-model.md`) |
 | Local two-peer TCP / TLS handoff demos | **Implemented** (`examples/two-peer`, `examples/scoped-handoff`) |
 | TLS 1.3 channel (`peer_id` in cert CN) | **Implemented** (Python + Node) + tests |
 | Cross-lang invite vectors (Python ↔ Node) | **Implemented** (`scripts/cross_lang_invite.mjs`) |

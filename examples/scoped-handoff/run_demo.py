@@ -60,7 +60,7 @@ def main() -> int:
         try:
             client.ask(token, task="get_session_summary")
         except InviteError as exc:
-            denied_session = "alcance" in str(exc) or "scope" in str(exc).lower()
+            denied_session = str(exc).startswith("scope_not_granted:")
             print("DENY get_session_summary →", str(exc))
 
         # 3) Denied client-side: invite lacks tool.write
@@ -68,10 +68,22 @@ def main() -> int:
         try:
             client.ask(token, task="tool.write")
         except InviteError as exc:
-            denied_write = "alcance" in str(exc) or "scope" in str(exc).lower()
+            denied_write = str(exc).startswith("scope_not_granted:")
             print("DENY tool.write →", str(exc))
 
-        ok = ok_allow and denied_session and denied_write
+        # 4) Multi-task session: hello once, two echo calls
+        with client.session(token) as sess:
+            a = sess.ask("tool.echo", args={"n": 1})
+            b = sess.ask("tool.echo", args={"n": 2})
+        ok_session = (
+            a.get("type") == "task.result"
+            and b.get("type") == "task.result"
+            and a.get("payload", {}).get("echo", {}).get("n") == 1
+            and b.get("payload", {}).get("echo", {}).get("n") == 2
+        )
+        print("SESSION multi-task →", "ok" if ok_session else "fail")
+
+        ok = ok_allow and denied_session and denied_write and ok_session
         print("SCOPED_HANDOFF_OK" if ok else "SCOPED_HANDOFF_FAIL")
         return 0 if ok else 1
     finally:

@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main, 'grant/**']
+    branches: [main, 'grant/**', 'feat/**']
   pull_request:
     branches: [main]
 
@@ -18,6 +18,9 @@ jobs:
           python-version: '3.12'
       - run: pip install -e ".[dev]"
       - run: pytest -q
+      - name: Scoped handoff demo
+        run: python ../../examples/scoped-handoff/run_demo.py
+        working-directory: packages/python
 
   node:
     runs-on: ubuntu-latest
@@ -31,6 +34,8 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm test
+      - name: Scoped handoff demo
+        run: node ../../examples/scoped-handoff/run_demo_node.mjs
 
   cross-lang:
     runs-on: ubuntu-latest

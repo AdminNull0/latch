@@ -42,7 +42,7 @@ try {
   try {
     await client.ask(token, { task: 'get_session_summary' })
   } catch (e) {
-    deniedSession = e instanceof InviteError
+    deniedSession = e instanceof InviteError && String(e.message).startsWith('scope_not_granted:')
     console.log('DENY get_session_summary →', e.message)
   }
 
@@ -50,11 +50,23 @@ try {
   try {
     await client.ask(token, { task: 'tool.write' })
   } catch (e) {
-    deniedWrite = e instanceof InviteError
+    deniedWrite = e instanceof InviteError && String(e.message).startsWith('scope_not_granted:')
     console.log('DENY tool.write →', e.message)
   }
 
-  const ok = okAllow && deniedSession && deniedWrite
+  const sess = client.session(token)
+  await sess.open()
+  let okSession = false
+  try {
+    const a = await sess.ask('tool.echo', { args: { n: 1 } })
+    const b = await sess.ask('tool.echo', { args: { n: 2 } })
+    okSession = a.type === 'task.result' && b.type === 'task.result' && a.payload?.echo?.n === 1 && b.payload?.echo?.n === 2
+    console.log('SESSION multi-task →', okSession ? 'ok' : 'fail')
+  } finally {
+    await sess.close()
+  }
+
+  const ok = okAllow && deniedSession && deniedWrite && okSession
   console.log(ok ? 'SCOPED_HANDOFF_OK' : 'SCOPED_HANDOFF_FAIL')
   process.exitCode = ok ? 0 : 1
 } finally {

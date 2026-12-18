@@ -16,3 +16,5 @@ We aim to acknowledge reports within 7 days.
 - Never commit `identity.json`, seed files, private keys, `.env`, or invite secrets.
 - Layer 1 must not send telemetry to project-operated servers by default.
 - Treat signed invites as capability tokens: scopes + expiry are mandatory.
+- Prefer TLS (`encrypted=True` / `--tls`) outside pure local lab demos.
+- See [`docs/threat-model.md`](docs/threat-model.md) for the living threat model (not an audit).

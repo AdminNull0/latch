@@ -24,7 +24,7 @@ test('invite ok and rejects', () => {
   assert.throws(() => verifyInvite(token.slice(0, -4) + 'AAAA'), InviteError)
 
   const expired = createInvite(host, { host: '127.0.0.1', port: 18792, expires: Math.floor(Date.now() / 1000) - 10 })
-  assert.throws(() => verifyInvite(expired), /expirado/)
+  assert.throws(() => verifyInvite(expired), /token_expired/)
 
-  assert.throws(() => verifyInvite(token, { requiredScope: 'file.write' }), /alcance/)
+  assert.throws(() => verifyInvite(token, { requiredScope: 'file.write' }), /scope_not_granted:file.write/)
 })

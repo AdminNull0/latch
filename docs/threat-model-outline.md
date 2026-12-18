@@ -1,6 +1,8 @@
 # Latch threat model outline (pre-1.0)
 
-Status: **outline only** — not a completed audit. For Alpha-Omega / Secure OSS tracks.
+**Superseded by** [`threat-model.md`](threat-model.md) (v1). Kept as a short index for grant packs.
+
+Status: outline → **v1 living doc** — still not a completed audit. For Alpha-Omega / Secure OSS tracks.
 
 ## Assets
 

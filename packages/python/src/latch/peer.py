@@ -9,6 +9,7 @@ import threading
 import uuid
 from typing import Any, Callable
 
+from .errors import Err
 from .framing import read_frame, write_frame
 from .identity import Identity, InviteError, create_invite, verify_invite
 from .scopes import required_scope_for_task
@@ -116,7 +117,7 @@ class PeerServer:
                 hello = read_frame(conn)
                 token = hello.get("invite")
                 if not isinstance(token, str):
-                    write_frame(conn, {"type": "error", "error": "token mal formado"})
+                    write_frame(conn, {"type": "error", "error": Err.MALFORMED_TOKEN})
                     return
                 try:
                     payload = verify_invite(token)
@@ -124,7 +125,7 @@ class PeerServer:
                     write_frame(conn, {"type": "error", "error": str(exc)})
                     return
                 if payload["peer_id"] != self.identity.peer_id:
-                    write_frame(conn, {"type": "error", "error": "firma inválida"})
+                    write_frame(conn, {"type": "error", "error": Err.INVALID_SIGNATURE})
                     return
                 granted_scopes = payload.get("scopes") or []
                 if not isinstance(granted_scopes, list):
@@ -220,16 +221,119 @@ def default_task_handler(msg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# Back-compat alias
 default_session_summary = default_task_handler
 
 
+class PeerSession:
+    """Open invite-authenticated connection; run multiple scoped tasks."""
+
+    def __init__(
+        self,
+        identity: Identity,
+        token: str,
+        *,
+        encrypted: bool = False,
+        timeout: float = 10.0,
+    ) -> None:
+        self.identity = identity
+        self.token = token
+        self.encrypted = encrypted
+        self.timeout = timeout
+        self.invite = verify_invite(token)
+        self.scopes: list[str] = list(self.invite.get("scopes") or [])
+        self.remote_peer_id: str = str(self.invite["peer_id"])
+        self._sock: socket.socket | None = None
+
+    def __enter__(self) -> PeerSession:
+        self.open()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def open(self) -> None:
+        if self._sock is not None:
+            return
+        host = self.invite["address"]["host"]
+        port = int(self.invite["address"]["port"])
+        raw = socket.create_connection((host, port), timeout=self.timeout)
+        sock: socket.socket = raw
+        try:
+            if self.encrypted:
+                ctx = client_ssl_context()
+                ssock = ctx.wrap_socket(raw, server_hostname="localhost")
+                bound = peer_id_from_ssl_socket(ssock)
+                if bound != self.remote_peer_id:
+                    ssock.close()
+                    raise InviteError(Err.PEER_MISMATCH)
+                sock = ssock
+            write_frame(
+                sock,
+                {
+                    "type": "hello",
+                    "peer_id": self.identity.peer_id,
+                    "public_key": self.identity.public_key_b64(),
+                    "invite": self.token,
+                },
+            )
+            hello_ok = read_frame(sock)
+            if hello_ok.get("type") == "error":
+                raise InviteError(str(hello_ok.get("error")))
+            if hello_ok.get("peer_id") != self.remote_peer_id:
+                raise InviteError(Err.PEER_MISMATCH)
+            self._sock = sock
+        except Exception:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            raise
+
+    def ask(self, task: str = "get_session_summary", *, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        if self._sock is None:
+            raise RuntimeError("session not open")
+        need = required_scope_for_task(task)
+        if need not in self.scopes:
+            raise InviteError(Err.scope_not_granted(need))
+        task_payload: dict[str, Any] = {"task": task}
+        if args is not None:
+            task_payload["args"] = args
+        write_frame(
+            self._sock,
+            {
+                "id": str(uuid.uuid4()),
+                "type": "task.request",
+                "payload": task_payload,
+                "from": self.identity.peer_id,
+                "to": self.remote_peer_id,
+            },
+        )
+        return read_frame(self._sock)
+
+    def close(self) -> None:
+        sock = self._sock
+        self._sock = None
+        if sock is None:
+            return
+        try:
+            write_frame(sock, {"type": "close"})
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
 class PeerClient:
-    """Connect with an invite and run a task."""
+    """Connect with an invite and run a task (or open a multi-task session)."""
 
     def __init__(self, identity: Identity, *, encrypted: bool = False) -> None:
         self.identity = identity
         self.encrypted = encrypted
+
+    def session(self, token: str, *, timeout: float = 10.0) -> PeerSession:
+        return PeerSession(self.identity, token, encrypted=self.encrypted, timeout=timeout)
 
     def ask(
         self,
@@ -240,53 +344,6 @@ class PeerClient:
         timeout: float = 10.0,
     ) -> dict[str, Any]:
         need = required_scope_for_task(task)
-        payload = verify_invite(token, required_scope=need)
-        host = payload["address"]["host"]
-        port = int(payload["address"]["port"])
-        raw = socket.create_connection((host, port), timeout=timeout)
-        sock: socket.socket = raw
-        try:
-            if self.encrypted:
-                ctx = client_ssl_context()
-                ssock = ctx.wrap_socket(raw, server_hostname="localhost")
-                bound = peer_id_from_ssl_socket(ssock)
-                if bound != payload["peer_id"]:
-                    ssock.close()
-                    raise InviteError("peer_mismatch")
-                sock = ssock
-            write_frame(
-                sock,
-                {
-                    "type": "hello",
-                    "peer_id": self.identity.peer_id,
-                    "public_key": self.identity.public_key_b64(),
-                    "invite": token,
-                },
-            )
-            hello_ok = read_frame(sock)
-            if hello_ok.get("type") == "error":
-                raise InviteError(str(hello_ok.get("error")))
-            if hello_ok.get("peer_id") != payload["peer_id"]:
-                raise InviteError("peer_mismatch")
-            req_id = str(uuid.uuid4())
-            task_payload: dict[str, Any] = {"task": task}
-            if args is not None:
-                task_payload["args"] = args
-            write_frame(
-                sock,
-                {
-                    "id": req_id,
-                    "type": "task.request",
-                    "payload": task_payload,
-                    "from": self.identity.peer_id,
-                    "to": payload["peer_id"],
-                },
-            )
-            result = read_frame(sock)
-            write_frame(sock, {"type": "close"})
-            return result
-        finally:
-            try:
-                sock.close()
-            except OSError:
-                pass
+        verify_invite(token, required_scope=need)
+        with self.session(token, timeout=timeout) as sess:
+            return sess.ask(task, args=args)

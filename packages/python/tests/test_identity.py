@@ -29,11 +29,11 @@ def test_invite_ok_and_rejects():
 
     # Expired
     expired = create_invite(host, host="127.0.0.1", port=18792, expires=int(time.time()) - 10)
-    with pytest.raises(InviteError, match="expirado"):
+    with pytest.raises(InviteError, match="token_expired"):
         verify_invite(expired)
 
     # Scope missing
-    with pytest.raises(InviteError, match="alcance"):
+    with pytest.raises(InviteError, match="scope_not_granted:file.write"):
         verify_invite(guest_scope, required_scope="file.write")
 
     # Wrong signer

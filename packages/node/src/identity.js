@@ -132,10 +132,18 @@ export function createInvite(identity, { host, port, scopes = ['session.read'], 
   return `${b64urlEncode(payloadBytes)}.${b64urlEncode(signature)}`
 }
 
+export const Err = {
+  MALFORMED_TOKEN: 'malformed_token',
+  INVALID_SIGNATURE: 'invalid_signature',
+  TOKEN_EXPIRED: 'token_expired',
+  PEER_MISMATCH: 'peer_mismatch',
+  scopeNotGranted: (scope) => `scope_not_granted:${scope}`,
+}
+
 export function verifyInvite(token, { requiredScope = null, now = null } = {}) {
   const nowTs = now != null ? Math.floor(now) : Math.floor(Date.now() / 1000)
   const parts = token.split('.')
-  if (parts.length !== 2) throw new InviteError('token mal formado')
+  if (parts.length !== 2) throw new InviteError(Err.MALFORMED_TOKEN)
   let payloadBytes
   let signature
   let payload
@@ -144,19 +152,19 @@ export function verifyInvite(token, { requiredScope = null, now = null } = {}) {
     signature = b64urlDecode(parts[1])
     payload = JSON.parse(payloadBytes.toString('utf8'))
   } catch {
-    throw new InviteError('token mal formado')
+    throw new InviteError(Err.MALFORMED_TOKEN)
   }
   if (typeof payload.public_key !== 'string' || typeof payload.peer_id !== 'string') {
-    throw new InviteError('token mal formado')
+    throw new InviteError(Err.MALFORMED_TOKEN)
   }
   let publicKeyBytes
   try {
     publicKeyBytes = b64StdDecode(payload.public_key)
   } catch {
-    throw new InviteError('token mal formado')
+    throw new InviteError(Err.MALFORMED_TOKEN)
   }
   if (peerIdFromPublicKey(publicKeyBytes) !== payload.peer_id) {
-    throw new InviteError('peer_id no corresponde a la clave pública')
+    throw new InviteError(Err.PEER_MISMATCH)
   }
   const publicKey = createPublicKey({
     key: Buffer.concat([ED25519_SPKI_PREFIX, publicKeyBytes]),
@@ -165,16 +173,16 @@ export function verifyInvite(token, { requiredScope = null, now = null } = {}) {
   })
   // Verify over exact payload bytes from the token (not re-canonicalized).
   const ok = cryptoVerify(null, payloadBytes, publicKey, signature)
-  if (!ok) throw new InviteError('firma inválida')
+  if (!ok) throw new InviteError(Err.INVALID_SIGNATURE)
   if (typeof payload.expires !== 'number' || payload.expires <= nowTs) {
-    throw new InviteError('token expirado')
+    throw new InviteError(Err.TOKEN_EXPIRED)
   }
-  if (!Array.isArray(payload.scopes)) throw new InviteError('token mal formado')
+  if (!Array.isArray(payload.scopes)) throw new InviteError(Err.MALFORMED_TOKEN)
   if (requiredScope != null && !payload.scopes.includes(requiredScope)) {
-    throw new InviteError(`alcance '${requiredScope}' no concedido`)
+    throw new InviteError(Err.scopeNotGranted(requiredScope))
   }
   if (!payload.address || typeof payload.address.host !== 'string' || payload.address.port == null) {
-    throw new InviteError('token mal formado')
+    throw new InviteError(Err.MALFORMED_TOKEN)
   }
   return payload
 }
