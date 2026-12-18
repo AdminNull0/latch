@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from .framing import read_frame, write_frame
 from .identity import Identity, InviteError, create_invite, verify_invite
+from .scopes import required_scope_for_task
 from .tlsutil import (
     TlsMaterial,
     build_tls_material,
@@ -37,7 +38,7 @@ class PeerServer:
         self.identity = identity
         self.host = host
         self.port = port
-        self.on_task = on_task or default_session_summary
+        self.on_task = on_task or default_task_handler
         self.encrypted = encrypted
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
@@ -125,6 +126,9 @@ class PeerServer:
                 if payload["peer_id"] != self.identity.peer_id:
                     write_frame(conn, {"type": "error", "error": "firma inválida"})
                     return
+                granted_scopes = payload.get("scopes") or []
+                if not isinstance(granted_scopes, list):
+                    granted_scopes = []
                 write_frame(
                     conn,
                     {
@@ -132,6 +136,7 @@ class PeerServer:
                         "peer_id": self.identity.peer_id,
                         "public_key": self.identity.public_key_b64(),
                         "transport": "tls1.3" if self.encrypted else "tcp-clear",
+                        "scopes": granted_scopes,
                     },
                 )
                 while True:
@@ -150,6 +155,25 @@ class PeerServer:
                         )
                         continue
                     if mtype == "task.request":
+                        task = (msg.get("payload") or {}).get("task") or "get_session_summary"
+                        need = required_scope_for_task(str(task))
+                        if need not in granted_scopes:
+                            write_frame(
+                                conn,
+                                {
+                                    "id": msg.get("id") or str(uuid.uuid4()),
+                                    "type": "error",
+                                    "payload": {
+                                        "error": "scope_denied",
+                                        "task": task,
+                                        "required_scope": need,
+                                        "granted_scopes": granted_scopes,
+                                    },
+                                    "from": self.identity.peer_id,
+                                    "to": msg.get("from"),
+                                },
+                            )
+                            continue
                         write_frame(conn, self.on_task(msg))
                         continue
                     if mtype == "close":
@@ -168,23 +192,36 @@ class PeerServer:
                 return
 
 
-def default_session_summary(msg: dict[str, Any]) -> dict[str, Any]:
-    task = (msg.get("payload") or {}).get("task") or "get_session_summary"
-    summary = {
-        "task": task,
-        "done": 3,
-        "pending": 2,
-        "files_edited": 2,
-        "errors": 1,
-        "note": "demo summary — replace with real session reader",
-    }
+def default_task_handler(msg: dict[str, Any]) -> dict[str, Any]:
+    """Built-in handlers for demo tasks (session summary + tool.echo)."""
+    payload = msg.get("payload") or {}
+    task = payload.get("task") or "get_session_summary"
+    if task == "tool.echo":
+        body = {
+            "task": task,
+            "echo": payload.get("args", {}),
+            "note": "scoped tool right — invite must include tool.echo",
+        }
+    else:
+        body = {
+            "task": task,
+            "done": 3,
+            "pending": 2,
+            "files_edited": 2,
+            "errors": 1,
+            "note": "demo summary — replace with real session reader",
+        }
     return {
         "id": msg.get("id") or str(uuid.uuid4()),
         "type": "task.result",
-        "payload": summary,
+        "payload": body,
         "from": msg.get("to"),
         "to": msg.get("from"),
     }
+
+
+# Back-compat alias
+default_session_summary = default_task_handler
 
 
 class PeerClient:
@@ -194,8 +231,16 @@ class PeerClient:
         self.identity = identity
         self.encrypted = encrypted
 
-    def ask(self, token: str, *, task: str = "get_session_summary", timeout: float = 10.0) -> dict[str, Any]:
-        payload = verify_invite(token, required_scope="session.read")
+    def ask(
+        self,
+        token: str,
+        *,
+        task: str = "get_session_summary",
+        args: dict[str, Any] | None = None,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        need = required_scope_for_task(task)
+        payload = verify_invite(token, required_scope=need)
         host = payload["address"]["host"]
         port = int(payload["address"]["port"])
         raw = socket.create_connection((host, port), timeout=timeout)
@@ -224,12 +269,15 @@ class PeerClient:
             if hello_ok.get("peer_id") != payload["peer_id"]:
                 raise InviteError("peer_mismatch")
             req_id = str(uuid.uuid4())
+            task_payload: dict[str, Any] = {"task": task}
+            if args is not None:
+                task_payload["args"] = args
             write_frame(
                 sock,
                 {
                     "id": req_id,
                     "type": "task.request",
-                    "payload": {"task": task},
+                    "payload": task_payload,
                     "from": self.identity.peer_id,
                     "to": payload["peer_id"],
                 },

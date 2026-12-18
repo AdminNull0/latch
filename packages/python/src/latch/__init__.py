@@ -2,6 +2,8 @@
 
 from .identity import Identity, InviteError, create_invite, verify_invite
 from .framing import read_frame, write_frame
+from .peer import PeerClient, PeerServer
+from .scopes import required_scope_for_task
 
 __all__ = [
     "Identity",
@@ -10,6 +12,9 @@ __all__ = [
     "verify_invite",
     "read_frame",
     "write_frame",
+    "PeerClient",
+    "PeerServer",
+    "required_scope_for_task",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"

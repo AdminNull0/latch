@@ -4,21 +4,33 @@ import tls from 'node:tls'
 import { randomUUID } from 'node:crypto'
 import { readFrame, writeFrame } from './framing.js'
 import { Identity, InviteError, createInvite, verifyInvite } from './identity.js'
+import { requiredScopeForTask } from './scopes.js'
 import { buildTlsMaterial, peerIdFromTlsSocket } from './tlsutil.js'
 
-function defaultSessionSummary(msg) {
-  const task = msg?.payload?.task || 'get_session_summary'
-  return {
-    id: msg?.id || randomUUID(),
-    type: 'task.result',
-    payload: {
+function defaultTaskHandler(msg) {
+  const payload = msg?.payload || {}
+  const task = payload.task || 'get_session_summary'
+  let body
+  if (task === 'tool.echo') {
+    body = {
+      task,
+      echo: payload.args || {},
+      note: 'scoped tool right — invite must include tool.echo',
+    }
+  } else {
+    body = {
       task,
       done: 3,
       pending: 2,
       files_edited: 2,
       errors: 1,
       note: 'demo summary — replace with real session reader',
-    },
+    }
+  }
+  return {
+    id: msg?.id || randomUUID(),
+    type: 'task.result',
+    payload: body,
     from: msg?.to,
     to: msg?.from,
   }
@@ -29,7 +41,7 @@ export class PeerServer {
     this.identity = identity
     this.host = host
     this.port = port
-    this.onTask = onTask || defaultSessionSummary
+    this.onTask = onTask || defaultTaskHandler
     this.encrypted = encrypted
     this.server = null
     this.bindHost = host
@@ -90,11 +102,13 @@ export class PeerServer {
         writeFrame(socket, { type: 'error', error: 'firma inválida' })
         return
       }
+      const grantedScopes = Array.isArray(payload.scopes) ? payload.scopes : []
       writeFrame(socket, {
         type: 'hello.ok',
         peer_id: this.identity.peerId,
         public_key: this.identity.publicKeyB64(),
         transport: this.encrypted ? 'tls1.3' : 'tcp-clear',
+        scopes: grantedScopes,
       })
       for (;;) {
         const msg = await readFrame(socket)
@@ -110,6 +124,23 @@ export class PeerServer {
           continue
         }
         if (mtype === 'task.request') {
+          const task = msg?.payload?.task || 'get_session_summary'
+          const need = requiredScopeForTask(String(task))
+          if (!grantedScopes.includes(need)) {
+            writeFrame(socket, {
+              id: msg.id || randomUUID(),
+              type: 'error',
+              payload: {
+                error: 'scope_denied',
+                task,
+                required_scope: need,
+                granted_scopes: grantedScopes,
+              },
+              from: this.identity.peerId,
+              to: msg.from,
+            })
+            continue
+          }
           writeFrame(socket, this.onTask(msg))
           continue
         }
@@ -136,18 +167,22 @@ export class PeerClient {
     this.encrypted = encrypted
   }
 
-  async ask(token, { task = 'get_session_summary', timeout = 10000 } = {}) {
-    const payload = verifyInvite(token, { requiredScope: 'session.read' })
+  async ask(token, { task = 'get_session_summary', args = null, timeout = 10000 } = {}) {
+    const need = requiredScopeForTask(task)
+    const payload = verifyInvite(token, { requiredScope: need })
     const host = payload.address.host
     const port = Number(payload.address.port)
     const socket = await new Promise((resolve, reject) => {
       const onErr = (e) => reject(e)
       let sock
       if (this.encrypted) {
-        sock = tls.connect({ host, port, servername: 'localhost', rejectUnauthorized: false, minVersion: 'TLSv1.3' }, () => {
-          sock.off('error', onErr)
-          resolve(sock)
-        })
+        sock = tls.connect(
+          { host, port, servername: 'localhost', rejectUnauthorized: false, minVersion: 'TLSv1.3' },
+          () => {
+            sock.off('error', onErr)
+            resolve(sock)
+          },
+        )
       } else {
         sock = net.connect({ host, port }, () => {
           sock.off('error', onErr)
@@ -172,10 +207,12 @@ export class PeerClient {
       const helloOk = await readFrame(socket)
       if (helloOk.type === 'error') throw new InviteError(String(helloOk.error))
       if (helloOk.peer_id !== payload.peer_id) throw new InviteError('peer_mismatch')
+      const taskPayload = { task }
+      if (args != null) taskPayload.args = args
       writeFrame(socket, {
         id: randomUUID(),
         type: 'task.request',
-        payload: { task },
+        payload: taskPayload,
         from: this.identity.peerId,
         to: payload.peer_id,
       })
@@ -188,4 +225,4 @@ export class PeerClient {
   }
 }
 
-export { Identity }
+export { Identity, defaultTaskHandler }

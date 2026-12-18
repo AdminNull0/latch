@@ -1,6 +1,67 @@
-# Getting started
+# Getting started (≈5 minutes)
 
-Installable packages and a five-minute path are the next milestone.
+Latch is an open agent-to-agent P2P SDK: **Ed25519 identity**, **signed scoped expiring invites**, and a **TLS 1.3** channel (lab / L1). You can clone and run this today.
 
-Until then: this repository is the public home for **Latch** — open agent-to-agent P2P infrastructure.
-A local demo (Ed25519 identity, signed invites, session handoff) has been verified; packaging and internet NAT tests are in progress.
+## Requirements
+
+- Python **3.12+**
+- Node **22+** (optional, for the Node SDK / cross-lang check)
+- Git
+
+## 1. Install Python SDK (editable)
+
+```bash
+git clone https://github.com/AdminNull0/latch.git
+cd latch/packages/python
+pip install -e ".[dev]"
+pytest -q
+```
+
+## 2. Classic two-peer demo
+
+```bash
+python ../../examples/two-peer/run_demo.py
+python ../../examples/two-peer/run_demo_tls.py
+```
+
+Expect a final line `OK`.
+
+## 3. Scoped capability handoff (the useful demo)
+
+Operator grants a **short-lived** invite with only `tool.echo`. The agent can run that tool; other tasks are denied.
+
+```bash
+python ../../examples/scoped-handoff/run_demo.py
+```
+
+Expect `SCOPED_HANDOFF_OK` plus `ALLOW` / `DENY` lines.
+
+## 4. Node mirror (optional)
+
+```bash
+cd ../../packages/node
+npm install
+npm test
+node ../../examples/scoped-handoff/run_demo_node.mjs
+```
+
+## 5. CLI (after `pip install -e .`)
+
+```bash
+# Terminal A — operator with a narrow invite
+latch serve --tls --scope tool.echo --ttl 120 --host 127.0.0.1 --port 18792
+
+# Terminal B — paste the invite token from A
+latch ask "<invite-token>" --tls --task tool.echo --arg msg=hello
+```
+
+## Honesty boundary
+
+| Claim | Status |
+|---|---|
+| Local / same-host handoff + TLS + scopes | **Yes** |
+| Cross-lang invite vectors | **Yes** (`node scripts/cross_lang_invite.mjs`) |
+| Docker L1 same-host | **Yes** (not NAT proof) |
+| Internet NAT / production mesh / Goose plug-in | **Not yet** |
+
+Next packaging milestone: published PyPI / npm releases (`latch-sdk` / `@latch/sdk` are already named; publish when CI + version tag are ready).
