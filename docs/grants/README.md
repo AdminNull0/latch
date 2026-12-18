@@ -7,7 +7,7 @@
 | Priority | Program | Deadline | Status |
 |---|---|---|---|
 | — | Mozilla Fellowship LOI | 2026-12-17 | Submitted |
-| — | Catalyst Exploratory | 2026-12-31 | Prep / draft |
+| **done** | **Catalyst Exploratory** | 2026-12-31 | **SENT 2026-12-18** |
 | — | NLnet Restack | 2027-01-03 | Prep (human voice) |
 | — | OTF Internet Freedom Fund CN | Rolling | Submitted |
 | — | BlueDot Seed | — | Submitted |

@@ -5,7 +5,8 @@
 - **Deadline:** 2026-12-31
 - **Award:** up to $50,000 · 3–6 months
 - **Eligibility:** individuals / informal teams / non-profits worldwide — **not for-profit LLCs**
-- **Branch:** `grant/catalyst-research`
+- **Branch / pack:** `docs/grants/catalyst/`  
+- **Status:** **SENT 2026-12-18** (confirmation on miniExtensions form)
 
 ## Fit (honest)
 
