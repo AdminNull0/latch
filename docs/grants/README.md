@@ -10,7 +10,7 @@
 | **done** | **Catalyst Exploratory** | 2026-12-31 | **SENT 2026-12-18** |
 | — | NLnet Restack | 2027-01-03 | Prep (human voice) |
 | — | OTF Internet Freedom Fund CN | Rolling | Submitted |
-| — | BlueDot Seed | — | Submitted |
+| — | BlueDot Seed | — | Not selected (2026-12-19) |
 | — | Spiral | — | Submitted 2026-12-17 |
 | **done** | **Chainguard Maintainers** | Rolling (~5d review) | **SENT 2026-12-18** (in-kind) |
 | **done** | **OTF Security Lab** | Rolling | **SENT 2026-12-18** `#24833` |
