@@ -8,7 +8,7 @@
 |---|---|---|---|
 | — | Mozilla Fellowship LOI | 2026-12-17 | Submitted |
 | **done** | **Catalyst Exploratory** | 2026-12-31 | **SENT 2026-12-18** |
-| — | NLnet Restack | 2027-01-03 | Prep (human voice) |
+| — | NLnet Restack | 2027-01-03 | Skipped (Horizon Europe eligibility) |
 | — | OTF Internet Freedom Fund CN | Rolling | Submitted |
 | — | BlueDot Seed | — | Not selected (2026-12-19) |
 | — | Spiral | — | Submitted 2026-12-17 |
