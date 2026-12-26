@@ -30,4 +30,6 @@ Or in code: `server.invite(advertise_host=..., scopes=["tool.echo"], ttl_seconds
 | Code | Meaning |
 |---|---|
 | `scope_not_granted:<scope>` | Client rejected before/at ask |
-| `scope_denied` (payload) | Server rejected a task on an open session |
+| `scope_denied` (payload) | Server rejected a task on an open session, even if the client skipped its own check |
+| `tls_cert_required` | Encrypted client invite has no pinned server certificate |
+| `peer_mismatch` | TLS certificate identity does not match invite `peer_id` |

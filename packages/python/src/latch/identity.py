@@ -114,6 +114,7 @@ def create_invite(
     scopes: list[str] | None = None,
     ttl_seconds: int = 3600,
     expires: int | None = None,
+    tls_cert: str | None = None,
 ) -> str:
     if not (1 <= port <= 65535):
         raise ValueError("port out of range")
@@ -124,6 +125,10 @@ def create_invite(
         "public_key": identity.public_key_b64(),
         "scopes": list(scopes or ["session.read"]),
     }
+    if tls_cert is not None:
+        if not isinstance(tls_cert, str) or "BEGIN CERTIFICATE" not in tls_cert:
+            raise ValueError("tls_cert must be a PEM certificate")
+        payload["tls_cert"] = tls_cert
     payload_bytes = _canonical_json(payload)
     signature = identity.sign(payload_bytes)
     return f"{_b64url_encode(payload_bytes)}.{_b64url_encode(signature)}"
@@ -177,6 +182,10 @@ def verify_invite(
 
     address = payload.get("address")
     if not isinstance(address, dict) or "host" not in address or "port" not in address:
+        raise InviteError(Err.MALFORMED_TOKEN)
+
+    tls_cert = payload.get("tls_cert")
+    if tls_cert is not None and (not isinstance(tls_cert, str) or "BEGIN CERTIFICATE" not in tls_cert):
         raise InviteError(Err.MALFORMED_TOKEN)
 
     return payload

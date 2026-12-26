@@ -13,7 +13,7 @@ Latch lets AI agents on different machines open a **direct channel** with a **si
 | Multi-task `PeerSession` (one hello, many asks) | **Implemented** (Python + Node) |
 | Threat model v1 (living, not an audit) | **Published** (`docs/threat-model.md`) |
 | Local two-peer TCP / TLS handoff demos | **Implemented** (`examples/two-peer`, `examples/scoped-handoff`) |
-| TLS 1.3 channel (`peer_id` in cert CN) | **Implemented** (Python + Node) + tests |
+| TLS 1.3 channel (`peer_id` in cert CN, invite-pinned cert) | **Implemented** (Python + Node) + tests |
 | Cross-lang invite vectors (Python ↔ Node) | **Implemented** (`scripts/cross_lang_invite.mjs`) |
 | Two-container protocol test (Docker) | **Compose ready** (L1 — not NAT proof) |
 | PyPI / npm published releases | **Named packages ready** (`latch-sdk` / `@latch/sdk`); publish next |

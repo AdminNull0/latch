@@ -8,6 +8,8 @@ class Err:
     INVALID_SIGNATURE = "invalid_signature"
     TOKEN_EXPIRED = "token_expired"
     PEER_MISMATCH = "peer_mismatch"
+    TLS_CERT_REQUIRED = "tls_cert_required"
+    SCOPE_DENIED = "scope_denied"
     MESSAGE_TOO_LARGE = "message_too_large"
 
     @staticmethod

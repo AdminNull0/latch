@@ -31,7 +31,7 @@ Layer-1 does **not** include NAT traversal, relays, payment rails, Goose/OAP int
 | Invite signature | Canonical JSON bytes signed; verify before connect | No revocation / denylist |
 | Invite expiry | Checked at verify time | Clock skew; no not-before |
 | Scopes | Client pre-check + server `scope_denied` | App must map tasks → scopes correctly |
-| TLS server identity | CN = `peer_id` | Lab clients may use `rejectUnauthorized=false` |
+| TLS server identity | Invite pins server cert; client `CERT_REQUIRED` / `rejectUnauthorized: true`; CN = `peer_id` | Explicit lab hatch `LATCH_TLS_INSECURE_LAB=1` (off by default) |
 | Mutual TLS | Not required | Client not cryptographically bound by default |
 | Transport cleartext | Allowed for local demos | Misuse as “production” |
 | Cross-language parsers | Conformance script | Divergence remains a funded hardening target |

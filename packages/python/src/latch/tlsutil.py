@@ -1,11 +1,13 @@
-"""TLS 1.3 helpers with peer_id channel binding (S-01 interim).
+"""TLS 1.3 helpers with peer_id channel binding (S-01).
 
-Certificate CN is the Ed25519 peer_id. After TLS handshake the client checks
-CN == invite.peer_id. This is real TLS 1.3, not cleartext.
+Certificate CN is the Ed25519 peer_id. Encrypted invites carry the server
+certificate PEM so the client can pin it (CERT_REQUIRED) and then confirm
+CN == invite.peer_id. CERT_NONE is not the normal path.
 """
 
 from __future__ import annotations
 
+import os
 import ssl
 import tempfile
 from dataclasses import dataclass
@@ -17,7 +19,11 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from .identity import Identity
+from .errors import Err
+from .identity import Identity, InviteError
+
+# Explicit lab escape hatch. Off unless the caller sets the flag or this env var to "1".
+TLS_INSECURE_LAB_ENV = "LATCH_TLS_INSECURE_LAB"
 
 
 @dataclass
@@ -30,6 +36,16 @@ class TlsMaterial:
 
     def close(self) -> None:
         self._dir.cleanup()
+
+    def cert_pem_text(self) -> str:
+        return self.cert_pem.decode("ascii")
+
+
+def tls_insecure_lab_enabled(flag: bool = False) -> bool:
+    """Return True only when the lab hatch is explicitly requested."""
+    if flag:
+        return True
+    return os.environ.get(TLS_INSECURE_LAB_ENV, "").strip() == "1"
 
 
 def build_tls_material(identity: Identity, *, days: int = 30) -> TlsMaterial:
@@ -49,6 +65,7 @@ def build_tls_material(identity: Identity, *, days: int = 30) -> TlsMaterial:
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=1))
         .not_valid_after(now + timedelta(days=days))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
         .sign(key, hashes.SHA256())
     )
@@ -74,12 +91,32 @@ def server_ssl_context(material: TlsMaterial) -> ssl.SSLContext:
     return ctx
 
 
-def client_ssl_context() -> ssl.SSLContext:
+def peer_id_from_cert_pem(cert_pem: str | bytes) -> str | None:
+    raw = cert_pem.encode("ascii") if isinstance(cert_pem, str) else cert_pem
+    parsed = x509.load_pem_x509_certificate(raw)
+    for attr in parsed.subject:
+        if attr.oid == NameOID.COMMON_NAME:
+            return str(attr.value)
+    return None
+
+
+def client_ssl_context(
+    *,
+    pinned_cert_pem: str | bytes | None = None,
+    insecure_lab: bool = False,
+) -> ssl.SSLContext:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-    # Trust comes from invite + CN == peer_id after handshake.
+    # Latch identity is peer_id, not DNS. Hostname checks stay off; pin + CN bind.
     ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    if tls_insecure_lab_enabled(insecure_lab):
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    if not pinned_cert_pem:
+        raise InviteError(Err.TLS_CERT_REQUIRED)
+    pem = pinned_cert_pem.decode("ascii") if isinstance(pinned_cert_pem, bytes) else pinned_cert_pem
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.load_verify_locations(cadata=pem)
     return ctx
 
 
@@ -92,3 +129,17 @@ def peer_id_from_ssl_socket(ssock: ssl.SSLSocket) -> str | None:
         if attr.oid == NameOID.COMMON_NAME:
             return str(attr.value)
     return None
+
+
+def assert_peer_certificate(ssock: ssl.SSLSocket, *, expected_peer_id: str, pinned_cert_pem: str | None) -> None:
+    """Fail closed unless the presented cert matches the invite identity (and pin)."""
+    bound = peer_id_from_ssl_socket(ssock)
+    if bound != expected_peer_id:
+        raise InviteError(Err.PEER_MISMATCH)
+    if pinned_cert_pem:
+        presented = ssock.getpeercert(binary_form=True)
+        expected = x509.load_pem_x509_certificate(
+            pinned_cert_pem.encode("ascii") if isinstance(pinned_cert_pem, str) else pinned_cert_pem
+        ).public_bytes(serialization.Encoding.DER)
+        if not presented or presented != expected:
+            raise InviteError(Err.PEER_MISMATCH)

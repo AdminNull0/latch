@@ -15,10 +15,12 @@ from .identity import Identity, InviteError, create_invite, verify_invite
 from .scopes import required_scope_for_task
 from .tlsutil import (
     TlsMaterial,
+    assert_peer_certificate,
     build_tls_material,
     client_ssl_context,
-    peer_id_from_ssl_socket,
+    peer_id_from_cert_pem,
     server_ssl_context,
+    tls_insecure_lab_enabled,
 )
 
 TaskHandler = Callable[[dict[str, Any]], dict[str, Any]]
@@ -68,12 +70,14 @@ class PeerServer:
     def invite(self, *, advertise_host: str, scopes: list[str] | None = None, ttl_seconds: int = 3600) -> str:
         if not self.bind_port:
             raise RuntimeError("server not started")
+        tls_cert = self._tls.cert_pem_text() if self.encrypted and self._tls else None
         return create_invite(
             self.identity,
             host=advertise_host,
             port=self.bind_port,
             scopes=scopes,
             ttl_seconds=ttl_seconds,
+            tls_cert=tls_cert,
         )
 
     def stop(self) -> None:
@@ -130,6 +134,7 @@ class PeerServer:
                 granted_scopes = payload.get("scopes") or []
                 if not isinstance(granted_scopes, list):
                     granted_scopes = []
+                granted_scopes = [s for s in granted_scopes if isinstance(s, str)]
                 write_frame(
                     conn,
                     {
@@ -165,7 +170,7 @@ class PeerServer:
                                     "id": msg.get("id") or str(uuid.uuid4()),
                                     "type": "error",
                                     "payload": {
-                                        "error": "scope_denied",
+                                        "error": Err.SCOPE_DENIED,
                                         "task": task,
                                         "required_scope": need,
                                         "granted_scopes": granted_scopes,
@@ -234,11 +239,13 @@ class PeerSession:
         *,
         encrypted: bool = False,
         timeout: float = 10.0,
+        tls_insecure_lab: bool = False,
     ) -> None:
         self.identity = identity
         self.token = token
         self.encrypted = encrypted
         self.timeout = timeout
+        self.tls_insecure_lab = tls_insecure_lab_enabled(tls_insecure_lab)
         self.invite = verify_invite(token)
         self.scopes: list[str] = list(self.invite.get("scopes") or [])
         self.remote_peer_id: str = str(self.invite["peer_id"])
@@ -260,12 +267,26 @@ class PeerSession:
         sock: socket.socket = raw
         try:
             if self.encrypted:
-                ctx = client_ssl_context()
-                ssock = ctx.wrap_socket(raw, server_hostname="localhost")
-                bound = peer_id_from_ssl_socket(ssock)
-                if bound != self.remote_peer_id:
+                pinned = self.invite.get("tls_cert")
+                if not self.tls_insecure_lab:
+                    if not isinstance(pinned, str):
+                        raise InviteError(Err.TLS_CERT_REQUIRED)
+                    if peer_id_from_cert_pem(pinned) != self.remote_peer_id:
+                        raise InviteError(Err.PEER_MISMATCH)
+                ctx = client_ssl_context(
+                    pinned_cert_pem=pinned if isinstance(pinned, str) else None,
+                    insecure_lab=self.tls_insecure_lab,
+                )
+                ssock = ctx.wrap_socket(raw, server_hostname=host)
+                try:
+                    assert_peer_certificate(
+                        ssock,
+                        expected_peer_id=self.remote_peer_id,
+                        pinned_cert_pem=None if self.tls_insecure_lab else pinned,
+                    )
+                except InviteError:
                     ssock.close()
-                    raise InviteError(Err.PEER_MISMATCH)
+                    raise
                 sock = ssock
             write_frame(
                 sock,
@@ -328,12 +349,25 @@ class PeerSession:
 class PeerClient:
     """Connect with an invite and run a task (or open a multi-task session)."""
 
-    def __init__(self, identity: Identity, *, encrypted: bool = False) -> None:
+    def __init__(
+        self,
+        identity: Identity,
+        *,
+        encrypted: bool = False,
+        tls_insecure_lab: bool = False,
+    ) -> None:
         self.identity = identity
         self.encrypted = encrypted
+        self.tls_insecure_lab = tls_insecure_lab
 
     def session(self, token: str, *, timeout: float = 10.0) -> PeerSession:
-        return PeerSession(self.identity, token, encrypted=self.encrypted, timeout=timeout)
+        return PeerSession(
+            self.identity,
+            token,
+            encrypted=self.encrypted,
+            timeout=timeout,
+            tls_insecure_lab=self.tls_insecure_lab,
+        )
 
     def ask(
         self,

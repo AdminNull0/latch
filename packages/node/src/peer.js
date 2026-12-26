@@ -5,7 +5,13 @@ import { randomUUID } from 'node:crypto'
 import { readFrame, writeFrame } from './framing.js'
 import { Identity, InviteError, Err, createInvite, verifyInvite } from './identity.js'
 import { requiredScopeForTask } from './scopes.js'
-import { buildTlsMaterial, peerIdFromTlsSocket } from './tlsutil.js'
+import {
+  assertPeerCertificate,
+  buildTlsMaterial,
+  clientTlsOptions,
+  peerIdFromCertPem,
+  tlsInsecureLabEnabled,
+} from './tlsutil.js'
 
 function defaultTaskHandler(msg) {
   const payload = msg?.payload || {}
@@ -74,6 +80,7 @@ export class PeerServer {
       port: this.bindPort,
       scopes,
       ttlSeconds,
+      tlsCert: this.encrypted && this._tls ? this._tls.certPem : null,
     })
   }
 
@@ -102,7 +109,9 @@ export class PeerServer {
         writeFrame(socket, { type: 'error', error: Err.INVALID_SIGNATURE })
         return
       }
-      const grantedScopes = Array.isArray(payload.scopes) ? payload.scopes : []
+      const grantedScopes = Array.isArray(payload.scopes)
+        ? payload.scopes.filter((scope) => typeof scope === 'string')
+        : []
       writeFrame(socket, {
         type: 'hello.ok',
         peer_id: this.identity.peerId,
@@ -131,7 +140,7 @@ export class PeerServer {
               id: msg.id || randomUUID(),
               type: 'error',
               payload: {
-                error: 'scope_denied',
+                error: Err.SCOPE_DENIED,
                 task,
                 required_scope: need,
                 granted_scopes: grantedScopes,
@@ -162,11 +171,12 @@ export class PeerServer {
 }
 
 export class PeerSession {
-  constructor(identity, token, { encrypted = false, timeout = 10000 } = {}) {
+  constructor(identity, token, { encrypted = false, timeout = 10000, tlsInsecureLab = false } = {}) {
     this.identity = identity
     this.token = token
     this.encrypted = encrypted
     this.timeout = timeout
+    this.tlsInsecureLab = tlsInsecureLabEnabled(tlsInsecureLab)
     this.invite = verifyInvite(token)
     this.scopes = Array.isArray(this.invite.scopes) ? [...this.invite.scopes] : []
     this.remotePeerId = this.invite.peer_id
@@ -181,8 +191,21 @@ export class PeerSession {
       const onErr = (e) => reject(e)
       let sock
       if (this.encrypted) {
+        const pinned = this.invite.tls_cert
+        if (!this.tlsInsecureLab) {
+          if (typeof pinned !== 'string') throw new InviteError(Err.TLS_CERT_REQUIRED)
+          if (peerIdFromCertPem(pinned) !== this.remotePeerId) throw new InviteError(Err.PEER_MISMATCH)
+        }
         sock = tls.connect(
-          { host, port, servername: 'localhost', rejectUnauthorized: false, minVersion: 'TLSv1.3' },
+          {
+            port,
+            ...clientTlsOptions({
+              host,
+              pinnedCertPem: typeof pinned === 'string' ? pinned : null,
+              expectedPeerId: this.remotePeerId,
+              insecureLab: this.tlsInsecureLab,
+            }),
+          },
           () => {
             sock.off('error', onErr)
             resolve(sock)
@@ -200,8 +223,10 @@ export class PeerSession {
     })
     try {
       if (this.encrypted) {
-        const bound = peerIdFromTlsSocket(socket)
-        if (bound !== this.remotePeerId) throw new InviteError(Err.PEER_MISMATCH)
+        assertPeerCertificate(socket, {
+          expectedPeerId: this.remotePeerId,
+          pinnedCertPem: this.tlsInsecureLab ? null : this.invite.tls_cert,
+        })
       }
       writeFrame(socket, {
         type: 'hello',
@@ -249,13 +274,18 @@ export class PeerSession {
 }
 
 export class PeerClient {
-  constructor(identity, { encrypted = false } = {}) {
+  constructor(identity, { encrypted = false, tlsInsecureLab = false } = {}) {
     this.identity = identity
     this.encrypted = encrypted
+    this.tlsInsecureLab = tlsInsecureLab
   }
 
   session(token, { timeout = 10000 } = {}) {
-    return new PeerSession(this.identity, token, { encrypted: this.encrypted, timeout })
+    return new PeerSession(this.identity, token, {
+      encrypted: this.encrypted,
+      timeout,
+      tlsInsecureLab: this.tlsInsecureLab,
+    })
   }
 
   async ask(token, { task = 'get_session_summary', args = null, timeout = 10000 } = {}) {

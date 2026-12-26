@@ -118,7 +118,10 @@ export class Identity {
   }
 }
 
-export function createInvite(identity, { host, port, scopes = ['session.read'], ttlSeconds = 3600, expires = null }) {
+export function createInvite(
+  identity,
+  { host, port, scopes = ['session.read'], ttlSeconds = 3600, expires = null, tlsCert = null } = {},
+) {
   if (!(port >= 1 && port <= 65535)) throw new Error('port out of range')
   const payload = {
     address: { host, port: Number(port) },
@@ -126,6 +129,12 @@ export function createInvite(identity, { host, port, scopes = ['session.read'], 
     peer_id: identity.peerId,
     public_key: identity.publicKeyB64(),
     scopes: [...scopes],
+  }
+  if (tlsCert != null) {
+    if (typeof tlsCert !== 'string' || !tlsCert.includes('BEGIN CERTIFICATE')) {
+      throw new Error('tls_cert must be a PEM certificate')
+    }
+    payload.tls_cert = tlsCert
   }
   const payloadBytes = canonicalJson(payload)
   const signature = identity.sign(payloadBytes)
@@ -137,6 +146,8 @@ export const Err = {
   INVALID_SIGNATURE: 'invalid_signature',
   TOKEN_EXPIRED: 'token_expired',
   PEER_MISMATCH: 'peer_mismatch',
+  TLS_CERT_REQUIRED: 'tls_cert_required',
+  SCOPE_DENIED: 'scope_denied',
   scopeNotGranted: (scope) => `scope_not_granted:${scope}`,
 }
 
@@ -182,6 +193,9 @@ export function verifyInvite(token, { requiredScope = null, now = null } = {}) {
     throw new InviteError(Err.scopeNotGranted(requiredScope))
   }
   if (!payload.address || typeof payload.address.host !== 'string' || payload.address.port == null) {
+    throw new InviteError(Err.MALFORMED_TOKEN)
+  }
+  if (payload.tls_cert != null && (typeof payload.tls_cert !== 'string' || !payload.tls_cert.includes('BEGIN CERTIFICATE'))) {
     throw new InviteError(Err.MALFORMED_TOKEN)
   }
   return payload

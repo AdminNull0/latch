@@ -8,7 +8,8 @@
 
 - Spec allows Noise XX **or** TLS 1.3 with channel binding to peer identity.
 - `cryptography` + stdlib `ssl` are already dependencies / available; no new native stack.
-- Client verifies invite, then rejects TLS peer if cert CN ≠ invite `peer_id` (`peer_mismatch`).
+- Encrypted invites carry the server certificate PEM. The client pins that cert (`CERT_REQUIRED` / `rejectUnauthorized: true`) and rejects the TLS peer if cert CN ≠ invite `peer_id` (`peer_mismatch`).
+- Lab escape hatch `tls_insecure_lab` / `LATCH_TLS_INSECURE_LAB=1` is explicit and off by default.
 
 ## What this is / is not
 

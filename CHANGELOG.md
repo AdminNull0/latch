@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- TLS clients pin the invite certificate and verify CN against invite `peer_id`. `CERT_NONE` / `rejectUnauthorized: false` are no longer the normal path.
+- Lab hatch `LATCH_TLS_INSECURE_LAB=1` remains available and is off by default.
+- Encrypted invites include the server `tls_cert` PEM so Python and Node clients can fail closed on a mismatched identity.
+
 ## 0.2.0 — 2026-12-18
 
 ### Added

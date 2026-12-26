@@ -72,3 +72,33 @@ def test_server_enforces_scope_on_task_request():
             sock.close()
     finally:
         server.stop()
+
+
+def test_tls_server_enforces_scope_when_client_skips_check():
+    """TLS session: client can observe stable scope_denied if it skips its own check."""
+    operator = Identity.generate()
+    agent = Identity.generate()
+    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=True)
+    server.start()
+    try:
+        token = server.invite(advertise_host="127.0.0.1", scopes=["tool.echo"])
+        client = PeerClient(agent, encrypted=True)
+        with client.session(token) as sess:
+            write_frame(
+                sess._sock,
+                {
+                    "id": "skip-client-scope",
+                    "type": "task.request",
+                    "payload": {"task": "get_session_summary"},
+                    "from": agent.peer_id,
+                    "to": operator.peer_id,
+                },
+            )
+            err = read_frame(sess._sock)
+            assert err["type"] == "error"
+            assert err["payload"]["error"] == "scope_denied"
+            assert err["payload"]["task"] == "get_session_summary"
+            assert err["payload"]["required_scope"] == "session.read"
+            assert err["payload"]["granted_scopes"] == ["tool.echo"]
+    finally:
+        server.stop()
