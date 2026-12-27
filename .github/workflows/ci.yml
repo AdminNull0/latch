@@ -6,48 +6,23 @@ on:
     branches: [main]
 
 jobs:
-  python:
+  docker-verify:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/python
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install -e ".[dev]"
-      - run: pytest -q
-      - name: Scoped handoff demo
-        run: python ../../examples/scoped-handoff/run_demo.py
-        working-directory: packages/python
-
-  node:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/node
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm ci
-      - run: npm test
-      - name: Scoped handoff demo
-        run: node ../../examples/scoped-handoff/run_demo_node.mjs
-
-  cross-lang:
-    runs-on: ubuntu-latest
-    needs: [python, node]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: pip install -e "packages/python"
-      - run: npm ci --prefix packages/node
-      - run: node scripts/cross_lang_invite.mjs
+      - run: docker build -f docker/Dockerfile.verify -t latch-local-verify:ci .
+      - run: docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges latch-local-verify:ci
+      - name: Verify ICE on an isolated Docker network
+        run: |
+          network="latch-ice-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker network create --internal "$network"
+          trap 'docker network rm "$network"' EXIT
+          docker run --rm --network "$network" --cap-drop ALL --security-opt no-new-privileges -e LATCH_ICE_TEST=1 latch-local-verify:ci python -m pytest -q packages/python/tests/test_ice.py
+      - name: Run TLS load smoke test
+        run: docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges latch-local-verify:ci python docker/stress.py --seconds 3 --workers 8
+      - run: docker build -f docker/Dockerfile.mailbox -t latch-mailbox:ci .
+      - name: Verify unprivileged mailbox image
+        run: docker run --rm -i --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,mode=1777 --tmpfs /data:rw,uid=10001,gid=10001,mode=0700 --entrypoint python latch-mailbox:ci - < docker/mailbox_smoke.py
+      - run: docker build -f docker/Dockerfile.services -t latch-services:ci .
+      - name: Verify unprivileged transport service image
+        run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,mode=1777 --tmpfs /data:rw,uid=10001,gid=10001,mode=0700 --entrypoint python latch-services:ci -c "import aioice, aioquic, latch.policy, latch.relay, latch.quic, latch.ice, latch.stun"

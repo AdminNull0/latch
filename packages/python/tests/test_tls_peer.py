@@ -29,13 +29,13 @@ def test_tls_material_cn_is_peer_id():
 def test_encrypted_two_peer_handoff():
     grok = Identity.generate()
     claude = Identity.generate()
-    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     server.start()
     try:
         token = server.invite(advertise_host="127.0.0.1")
         result = PeerClient(claude, encrypted=True).ask(token)
         assert result["type"] == "task.result"
-        assert result["payload"]["done"] == 3
+        assert result["payload"]["server_peer_id"] == grok.peer_id
     finally:
         server.stop()
 
@@ -43,7 +43,7 @@ def test_encrypted_two_peer_handoff():
 def test_encrypted_rejects_cleartext_client():
     grok = Identity.generate()
     claude = Identity.generate()
-    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     server.start()
     try:
         token = server.invite(advertise_host="127.0.0.1")
@@ -56,7 +56,7 @@ def test_encrypted_rejects_cleartext_client():
 
 def test_encrypted_invite_pins_server_cert():
     grok = Identity.generate()
-    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     server.start()
     try:
         token = server.invite(advertise_host="127.0.0.1")
@@ -70,7 +70,7 @@ def test_encrypted_invite_pins_server_cert():
 def test_encrypted_client_requires_invite_cert():
     grok = Identity.generate()
     claude = Identity.generate()
-    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     _host, port = server.start()
     try:
         token = create_invite(grok, host="127.0.0.1", port=port)
@@ -84,7 +84,7 @@ def test_encrypted_rejects_wrong_certificate_identity():
     server_ident = Identity.generate()
     invite_ident = Identity.generate()
     client_ident = Identity.generate()
-    server = PeerServer(server_ident, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(server_ident, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     _host, port = server.start()
     try:
         live = verify_invite(server.invite(advertise_host="127.0.0.1"))
@@ -104,8 +104,8 @@ def test_lab_escape_hatch_is_off_by_default(monkeypatch):
     monkeypatch.delenv("LATCH_TLS_INSECURE_LAB", raising=False)
     ctx = client_ssl_context(pinned_cert_pem=_sample_cert_pem())
     assert ctx.verify_mode == ssl.CERT_REQUIRED
-    hatch = client_ssl_context(insecure_lab=True)
-    assert hatch.verify_mode == ssl.CERT_NONE
+    with pytest.raises(InviteError, match="insecure_tls_disabled"):
+        client_ssl_context(insecure_lab=True)
 
 
 def _sample_cert_pem() -> str:

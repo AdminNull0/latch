@@ -5,9 +5,16 @@ const TASK_SCOPES = {
   'tool.echo': 'tool.echo',
 }
 
-export function requiredScopeForTask(task) {
-  if (!task || typeof task !== 'string') return 'session.read'
-  if (Object.prototype.hasOwnProperty.call(TASK_SCOPES, task)) return TASK_SCOPES[task]
-  if (task.startsWith('tool.')) return task
-  return 'session.read'
+export function requiredScopeForTask(task, registry = TASK_SCOPES) {
+  if (typeof task !== 'string' || !Object.hasOwn(registry, task)) return null
+  return registry[task]
+}
+
+export function taskRegistry(custom = {}) {
+  const registry = Object.assign(Object.create(null), TASK_SCOPES)
+  for (const [task, scope] of Object.entries(custom)) {
+    if (!task || typeof scope !== 'string' || !scope) throw new Error('invalid_task_registry')
+    registry[task] = scope
+  }
+  return registry
 }

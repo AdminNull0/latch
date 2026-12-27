@@ -10,3 +10,8 @@ export {
 export { readFrame, writeFrame, encodeFrame } from './framing.js'
 export { PeerServer, PeerClient, PeerSession } from './peer.js'
 export { requiredScopeForTask } from './scopes.js'
+export { createPolicyClient } from './policy.js'
+export { createMailDescriptor, verifyMailDescriptor, verifyMailEnvelope, sealMail, openMail } from './secure-mail.js'
+export { prepareTask, readTask, prepareResult, readResult } from './tasks.js'
+export { NtfyTransport } from './ntfy.js'
+export { Agent } from './agent.js'

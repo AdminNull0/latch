@@ -1,7 +1,14 @@
 # Secrets / identities
 **/identity.json
+**/*identity*.json
+**/box.json
+**/*box-key*.json
 **/*.pem
 **/*.key
+**/*.invite
+**/*.db
+**/*.db-*
+**/*.sqlite*
 .env
 .env.*
 !.env.example
@@ -31,3 +38,4 @@ Thumbs.db
 # Logs / local
 .logs/
 *.log
+docker/lab-results/

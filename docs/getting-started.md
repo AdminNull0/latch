@@ -53,12 +53,22 @@ node ../../examples/scoped-handoff/run_demo_node.mjs
 ## 5. CLI (after `pip install -e .`)
 
 ```bash
-# Terminal A — operator with a narrow invite
-latch serve --tls --scope tool.echo --ttl 120 --host 127.0.0.1 --port 18792
+# Create the client identity and record its peer_id
+latch init --path agent.json
 
-# Terminal B — paste the invite token from A
-latch ask "<invite-token>" --tls --task tool.echo --arg msg=hello
+# Terminal A — replace CLIENT_PEER_ID with that value
+latch serve --subject CLIENT_PEER_ID --scope tool.echo --ttl 120 --host 127.0.0.1 --port 18792
+
+# Terminal B — read the private invite file written by A
+cat server.invite | latch ask - --identity agent.json --task tool.echo --arg msg=hello
 ```
+
+For lower exposure in shell history and process listings, use
+`latch ask - --identity agent.json --task tool.echo` and pipe the invite
+to stdin instead.
+TLS is enabled by default. Use `--revocation-db` with an operator-protected
+local SQLite path for durable revocations. Verify the server peer ID through
+a trusted channel before using an invite in an application.
 
 ## Honesty boundary
 

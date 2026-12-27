@@ -1,0 +1,20 @@
+FROM node:22-bookworm-slim AS node
+WORKDIR /deps
+COPY packages/node/package.json packages/node/package-lock.json ./
+RUN npm ci --ignore-scripts
+
+FROM python:3.12-bookworm
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+WORKDIR /app
+COPY packages/python /app/packages/python
+RUN pip install --no-cache-dir -e "/app/packages/python[dev,quic,ice,secure-mail]"
+RUN pip install --no-cache-dir "PyYAML>=6,<7"
+COPY packages/node /app/packages/node
+COPY --from=node /deps/node_modules /app/packages/node/node_modules
+COPY examples /app/examples
+COPY scripts /app/scripts
+COPY skills /app/skills
+COPY docker /app/docker
+ENV PYTHONPATH=/app/packages/python/src
+ENV LATCH_INTEROP=1
+CMD ["sh", "/app/docker/verify.sh"]

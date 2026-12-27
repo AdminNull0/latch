@@ -1,0 +1,22 @@
+FROM node:22-bookworm-slim AS node
+WORKDIR /deps
+COPY packages/node/package.json packages/node/package-lock.json ./
+RUN npm ci --ignore-scripts
+
+FROM python:3.12-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+WORKDIR /app
+COPY packages/python /app/packages/python
+RUN pip install --no-cache-dir "/app/packages/python[quic,ice]"
+COPY packages/node /app/packages/node
+COPY --from=node /deps/node_modules /app/packages/node/node_modules
+COPY docker/lab.py docker/lab_node.mjs /app/docker/
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin latch \
+    && mkdir -p /state /keys/server /keys/policy /keys/relay /keys/controller \
+       /keys/python1 /keys/python2 /keys/node1 /keys/node2 \
+    && chown -R 10001:10001 /state /keys && chmod 770 /state && chmod 700 /keys /keys/*
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 10001:10001
+ENTRYPOINT ["python", "/app/docker/lab.py"]

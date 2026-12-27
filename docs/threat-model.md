@@ -1,68 +1,59 @@
-# Latch threat model v1 (pre-1.0)
+# Latch threat model
 
-**Status:** living document for builders and grant reviewers. **Not** a third-party audit.  
-**Scope:** Latch Layer-1 protocol as implemented in this repository (Python + Node SDKs).  
-**Date:** 2026-12-18 · **Version:** aligns with SDK `0.2.0`
+## Scope
 
-## 1. System overview
+This model covers the v2 wire protocol and Python and Node SDKs. It is a
+maintained engineering document. Independent security review remains pending.
 
-Latch lets two peers:
+## Assets and trust boundaries
 
-1. Authenticate an **invite** (Ed25519-signed JSON: address, scopes, expiry, `peer_id`, public key).  
-2. Open a TCP session (optionally **TLS 1.3** with `peer_id` in the certificate CN).  
-3. Exchange framed JSON messages (`hello`, `task.request`, `task.result`, `ping`/`pong`, `close`).  
-4. Enforce **scopes** on both client and server for each task.
+- Ed25519 identity seeds and TLS private keys must remain private.
+- Signed invites contain permissions, addresses and certificate pins. Treat
+  them as sensitive even when bound to a client.
+- Task arguments and results may contain application secrets.
+- The server trusts its configured task registry, policy callbacks, handlers,
+  OS, clock and protected local revocation database.
+- The client must obtain the intended server identity through a trusted
+  channel. An invite signed by an unknown key establishes only key possession.
 
-Layer-1 does **not** include NAT traversal, relays, payment rails, Goose/OAP integration, or a hosted control plane.
+## Controls
 
-## 2. Assets
-
-| Asset | Sensitivity |
-|---|---|
-| Ed25519 seed / `identity.json` | Critical — peer impersonation |
-| Invite token | High — capability to connect and run scoped tasks until expiry |
-| On-wire task payloads | Context-dependent (may include tool args) |
-| `peer_id` binding | Integrity of “who I think I’m talking to” |
-
-## 3. Trust boundaries
-
-| Boundary | Control today | Residual risk |
+| Threat | Control | Residual risk |
 |---|---|---|
-| Invite signature | Canonical JSON bytes signed; verify before connect | No revocation / denylist |
-| Invite expiry | Checked at verify time | Clock skew; no not-before |
-| Scopes | Client pre-check + server `scope_denied` | App must map tasks → scopes correctly |
-| TLS server identity | Invite pins server cert; client `CERT_REQUIRED` / `rejectUnauthorized: true`; CN = `peer_id` | Explicit lab hatch `LATCH_TLS_INSECURE_LAB=1` (off by default) |
-| Mutual TLS | Not required | Client not cryptographically bound by default |
-| Transport cleartext | Allowed for local demos | Misuse as “production” |
-| Cross-language parsers | Conformance script | Divergence remains a funded hardening target |
+| Server impersonation | Signed invite, TLS 1.3 and exact certificate pin | Compromised identity or untrusted initial invite |
+| Client impersonation | Fresh Ed25519 challenge, subject-bound invite | Stolen client key |
+| Challenge replay | Random nonce bound to invite and both peer IDs | Compromised endpoints |
+| Privilege escalation | Registered tasks, scope checks and optional authorization callback | Application must enforce object ownership and validate arguments |
+| Expired or revoked invite | Check before each request; optional SQLite revocations | Revocation does not undo work already running |
+| Resource exhaustion | Connection, frame, deadline and per-identity rate limits | Distributed abuse and handshake floods require deployment controls |
+| Secret leakage | Private identity file creation and no token fields in security events | Operators must protect files, memory and application logs |
 
-## 4. Attacker goals & mitigations
+## Operational requirements
 
-| # | Goal | Mitigation present | Gap / funding target |
-|---|---|---|---|
-| 1 | Forge invite | Signature + peer_id/key binding | Quantum-era / key theft still fatal |
-| 2 | Replay expired invite | `expires` check | Need anti-replay nonce / one-time use |
-| 3 | Use invite beyond scopes | Client + server scope checks (0.2.0) | Richer PDP / policy language |
-| 4 | Impersonate server over TLS | CN=`peer_id` match | Mutual auth defaults; pinning helpers |
-| 5 | Downgrade to cleartext | Docs + honesty labels L0/L1/L2 | Fail-closed “TLS required” mode |
-| 6 | Parser / framing bugs | 16 MiB frame cap; tests | Fuzzing invite + framing |
-| 7 | Cross-lang divergence | `scripts/cross_lang_invite.mjs` | Broader vector corpus + CI gates |
+Use subject-bound invites and a protected local revocation database for
+persistent revocation. Transferable invites are an explicit opt-in. Keep
+system clocks synchronized. Protect database files and their parent directory
+with OS permissions. Rotate identities and distribute replacement pins through
+a trusted channel. TLS certificates are generated when the server starts and
+expire after 30 days. The service CLIs rotate them every seven days by default
+and refresh invites. Distribute fresh pins after rotation or restart.
 
-## 5. Assumptions
+Register each application task explicitly. Validate task-specific arguments,
+authorize access to each resource and filter response fields. Use idempotency
+keys or transactional controls for operations with side effects. Configure
+security event collection and alerting for the deployment. Policy and task
+callbacks must enforce their own upstream deadlines and cancellation.
 
-- Operators protect `identity.json` (mode `0600` best-effort).  
-- Demo handlers (`tool.echo`, session summary) are **not** production business logic.  
-- Internet NAT success is **not** claimed until L2 measurements exist.  
-- External policy engines (e.g. Open Agent Passport) sit **beside** Latch, not inside it yet.
+## Remaining boundaries
 
-## 6. Out of scope (this document)
+Default rate limits and revocation databases are local. The optional
+[policy authority and transports](transports-and-policy.md) provide shared
+quotas, revocation, a reverse relay, QUIC and ICE. The authority uses one
+local SQLite database and has no automatic high-availability failover.
+Hardware key storage and independent review remain deployment work.
+Cleartext is available only by explicit loopback lab configuration.
+Certificate verification bypasses are rejected.
 
-Bitcoin/Lightning, alignment/AI-safety claims, hosted multi-tenant fleets, legal compliance programs.
-
-## 7. Next hardening milestones
-
-1. Mutual-auth / pin helpers with secure defaults  
-2. Invite anti-replay (nonce / jti) without breaking honest migration  
-3. Fuzz framing + invite verify  
-4. SBOM + signed release attestations  
-5. Disclosure drill recorded against `SECURITY.md`
+Docker tests establish local protocol behavior and container connectivity.
+They do not establish internet reachability, availability under attack or
+independent audit assurance.

@@ -1,0 +1,66 @@
+services:
+  bootstrap:
+    image: latch-local-verify:dev
+    command: ["python", "/demo.py", "bootstrap"]
+    network_mode: none
+    volumes:
+      - ./secure_mail_demo.py:/demo.py:ro
+      - sender:/sender
+      - recipient:/recipient
+      - public:/public
+      - tls:/tls
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  mailbox:
+    image: latch-local-verify:dev
+    command: ["python", "/demo.py", "mailbox"]
+    volumes:
+      - ./secure_mail_demo.py:/demo.py:ro
+      - public:/public:ro
+      - tls:/tls:ro
+      - database:/database
+    networks: [private]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python", "/demo.py", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  sender:
+    image: latch-local-verify:dev
+    command: ["python", "/demo.py", "sender"]
+    volumes:
+      - ./secure_mail_demo.py:/demo.py:ro
+      - sender:/sender:ro
+      - public:/public:ro
+    networks: [private]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  recipient:
+    image: latch-local-verify:dev
+    command: ["python", "/demo.py", "recipient"]
+    volumes:
+      - ./secure_mail_demo.py:/demo.py:ro
+      - recipient:/recipient:ro
+      - public:/public:ro
+    networks: [private]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+networks:
+  private:
+    internal: true
+volumes:
+  sender:
+  recipient:
+  public:
+  tls:
+  database:

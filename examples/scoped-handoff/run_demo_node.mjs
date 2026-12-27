@@ -17,6 +17,7 @@ try {
     advertiseHost: '127.0.0.1',
     scopes: ['tool.echo'],
     ttlSeconds: 120,
+    subjectPeerId: agent.peerId,
   })
   console.log(
     JSON.stringify(
@@ -50,7 +51,7 @@ try {
   try {
     await client.ask(token, { task: 'tool.write' })
   } catch (e) {
-    deniedWrite = e instanceof InviteError && String(e.message).startsWith('scope_not_granted:')
+    deniedWrite = e instanceof InviteError && e.message === 'unknown_task'
     console.log('DENY tool.write →', e.message)
   }
 

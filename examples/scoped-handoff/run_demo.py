@@ -30,6 +30,7 @@ def main() -> int:
             advertise_host="127.0.0.1",
             scopes=["tool.echo"],
             ttl_seconds=120,
+            subject_peer_id=agent.peer_id,
         )
         print(
             json.dumps(
@@ -68,7 +69,7 @@ def main() -> int:
         try:
             client.ask(token, task="tool.write")
         except InviteError as exc:
-            denied_write = str(exc).startswith("scope_not_granted:")
+            denied_write = str(exc) == "unknown_task"
             print("DENY tool.write →", str(exc))
 
         # 4) Multi-task session: hello once, two echo calls

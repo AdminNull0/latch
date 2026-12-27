@@ -14,6 +14,9 @@ def test_generate_and_roundtrip(tmp_path):
     b = Identity.load(path)
     assert a.peer_id == b.peer_id
     assert len(a.peer_id) == 64
+    with pytest.raises(FileExistsError):
+        Identity.generate().save(path)
+    assert Identity.load(path).peer_id == a.peer_id
 
 
 def test_invite_ok_and_rejects():

@@ -21,7 +21,8 @@ def main() -> None:
     SHARED.mkdir(parents=True, exist_ok=True)
     identity = Identity.generate()
     identity.save("/tmp/grok.json")
-    server = PeerServer(identity, host="0.0.0.0", port=PORT, encrypted=ENCRYPTED)
+    # The isolated L1 demo intentionally shares a transferable invite.
+    server = PeerServer(identity, host="0.0.0.0", port=PORT, encrypted=ENCRYPTED, allow_bearer_invites=True)
     host, port = server.start()
     token = server.invite(advertise_host=ADVERTISE)
     (SHARED / "invite.txt").write_text(token, encoding="utf-8")

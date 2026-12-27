@@ -13,13 +13,13 @@ from latch.scopes import required_scope_for_task
 def test_required_scope_mapping():
     assert required_scope_for_task("get_session_summary") == "session.read"
     assert required_scope_for_task("tool.echo") == "tool.echo"
-    assert required_scope_for_task("tool.write") == "tool.write"
+    assert required_scope_for_task("tool.write") is None
 
 
 def test_scoped_invite_allows_echo_denies_session():
     operator = Identity.generate()
     agent = Identity.generate()
-    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     server.start()
     try:
         token = server.invite(advertise_host="127.0.0.1", scopes=["tool.echo"], ttl_seconds=60)
@@ -37,7 +37,7 @@ def test_server_enforces_scope_on_task_request():
     """Server returns scope_denied if client presents invite then asks out-of-scope."""
     operator = Identity.generate()
     agent = Identity.generate()
-    server = PeerServer(operator, host="127.0.0.1", port=0)
+    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=False, allow_bearer_invites=True)
     _host, port = server.start()
     try:
         token = server.invite(advertise_host="127.0.0.1", scopes=["tool.echo"])
@@ -47,11 +47,17 @@ def test_server_enforces_scope_on_task_request():
                 sock,
                 {
                     "type": "hello",
+                    "version": 2,
                     "peer_id": agent.peer_id,
                     "public_key": agent.public_key_b64(),
                     "invite": token,
                 },
             )
+            import base64
+            from latch.security import handshake_message
+            challenge = read_frame(sock)
+            message = handshake_message(token, challenge["nonce"], agent.peer_id, operator.peer_id)
+            write_frame(sock, {"type": "hello.proof", "signature": base64.b64encode(agent.sign(message)).decode()})
             hello = read_frame(sock)
             assert hello["type"] == "hello.ok"
             write_frame(
@@ -78,7 +84,7 @@ def test_tls_server_enforces_scope_when_client_skips_check():
     """TLS session: client can observe stable scope_denied if it skips its own check."""
     operator = Identity.generate()
     agent = Identity.generate()
-    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     server.start()
     try:
         token = server.invite(advertise_host="127.0.0.1", scopes=["tool.echo"])

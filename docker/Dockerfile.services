@@ -1,0 +1,15 @@
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY docker/requirements-transports.txt /tmp/requirements-transports.txt
+RUN pip install --no-cache-dir --no-deps -r /tmp/requirements-transports.txt
+COPY packages/python/pyproject.toml packages/python/README.md /app/
+COPY packages/python/src /app/src
+RUN pip install --no-cache-dir --no-deps . \
+    && pip check \
+    && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin latch \
+    && mkdir /data && chown 10001:10001 /data && chmod 700 /data \
+    && rm -rf /app /tmp/requirements-transports.txt
+WORKDIR /data
+USER 10001:10001
+ENTRYPOINT ["latch-policy"]

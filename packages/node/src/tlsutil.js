@@ -8,8 +8,10 @@ import { InviteError, Err } from './identity.js'
 export const TLS_INSECURE_LAB_ENV = 'LATCH_TLS_INSECURE_LAB'
 
 export function tlsInsecureLabEnabled(flag = false) {
-  if (flag) return true
-  return String(process.env[TLS_INSECURE_LAB_ENV] || '').trim() === '1'
+  if (flag || String(process.env[TLS_INSECURE_LAB_ENV] || '').trim() === '1') {
+    throw new InviteError('insecure_tls_disabled')
+  }
+  return false
 }
 
 export function buildTlsMaterial(identity) {

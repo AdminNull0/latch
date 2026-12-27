@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "latch-sdk"
-version = "0.2.0"
+version = "0.3.0"
 description = "Latch — open agent-to-agent P2P communication (Python)"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,9 +16,20 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+quic = ["aioquic>=1.2,<2"]
+ice = ["aioice>=0.10,<1"]
+secure-mail = ["cryptography>=47,<52"]
 
 [project.scripts]
 latch = "latch.cli:main"
+latch-mailbox = "latch.mailbox:main"
+latch-relay = "latch.relay:main"
+latch-quic = "latch.quic:main"
+latch-policy = "latch.policy:main"
+latch-ice = "latch.ice:main"
+latch-stun = "latch.stun:main"
+latch-secure-mail = "latch.secure_mail:main"
+latch-task = "latch.task_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

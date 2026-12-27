@@ -7,7 +7,7 @@ from latch.peer import PeerClient, PeerServer
 def test_peer_session_multiple_asks():
     operator = Identity.generate()
     agent = Identity.generate()
-    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=True)
+    server = PeerServer(operator, host="127.0.0.1", port=0, encrypted=True, allow_bearer_invites=True)
     server.start()
     try:
         token = server.invite(
@@ -22,7 +22,7 @@ def test_peer_session_multiple_asks():
         assert echo["type"] == "task.result"
         assert echo["payload"]["echo"]["x"] is True
         assert summary["type"] == "task.result"
-        assert summary["payload"]["done"] == 3
+        assert summary["payload"]["client_peer_id"] == agent.peer_id
     finally:
         server.stop()
 
@@ -30,7 +30,7 @@ def test_peer_session_multiple_asks():
 def test_peer_session_denies_missing_scope():
     operator = Identity.generate()
     agent = Identity.generate()
-    server = PeerServer(operator, host="127.0.0.1", port=0)
+    server = PeerServer(operator, host="127.0.0.1", port=0, allow_bearer_invites=True)
     server.start()
     try:
         token = server.invite(advertise_host="127.0.0.1", scopes=["tool.echo"])

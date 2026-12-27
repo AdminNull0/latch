@@ -8,8 +8,8 @@ Scopes are **capability strings** on a signed invite. A peer may only run tasks 
 |---|---|
 | `get_session_summary` | `session.read` |
 | `tool.echo` | `tool.echo` |
-| `tool.<name>` | `tool.<name>` (same string) |
-| anything else | `session.read` (compat default) |
+| Custom registered task | Explicit scope in `task_scopes` / `taskScopes` |
+| Anything unregistered | Denied |
 
 Enforced in:
 
@@ -20,10 +20,13 @@ Enforced in:
 
 ```bash
 # Prefer TLS + short TTL + least privilege
-latch serve --tls --scope tool.echo --ttl 120 --host 127.0.0.1
+latch serve --subject <client-peer-id> --scope tool.echo --ttl 120 --host 127.0.0.1
 ```
 
-Or in code: `server.invite(advertise_host=..., scopes=["tool.echo"], ttl_seconds=120)`.
+Or in Python: `server.invite(advertise_host=..., scopes=["tool.echo"], ttl_seconds=120, subject_peer_id=agent.peer_id)`.
+Node uses `subjectPeerId`. Both clients and servers accept explicit custom
+task mappings. The server also supports an `authorize` callback for
+resource-level checks. Only a literal true decision permits execution.
 
 ## Errors
 

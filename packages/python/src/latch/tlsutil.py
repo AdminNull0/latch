@@ -42,10 +42,10 @@ class TlsMaterial:
 
 
 def tls_insecure_lab_enabled(flag: bool = False) -> bool:
-    """Return True only when the lab hatch is explicitly requested."""
-    if flag:
-        return True
-    return os.environ.get(TLS_INSECURE_LAB_ENV, "").strip() == "1"
+    """Reject legacy certificate-verification bypasses."""
+    if flag or os.environ.get(TLS_INSECURE_LAB_ENV, "").strip() == "1":
+        raise InviteError("insecure_tls_disabled")
+    return False
 
 
 def build_tls_material(identity: Identity, *, days: int = 30) -> TlsMaterial:
@@ -109,9 +109,7 @@ def client_ssl_context(
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     # Latch identity is peer_id, not DNS. Hostname checks stay off; pin + CN bind.
     ctx.check_hostname = False
-    if tls_insecure_lab_enabled(insecure_lab):
-        ctx.verify_mode = ssl.CERT_NONE
-        return ctx
+    tls_insecure_lab_enabled(insecure_lab)
     if not pinned_cert_pem:
         raise InviteError(Err.TLS_CERT_REQUIRED)
     pem = pinned_cert_pem.decode("ascii") if isinstance(pinned_cert_pem, bytes) else pinned_cert_pem

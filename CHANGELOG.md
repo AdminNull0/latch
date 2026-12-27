@@ -2,9 +2,22 @@
 
 ## Unreleased
 
+### 0.3.0
+
+- Add an optional self-hosted SQLite agent mailbox with recipient access
+  controls, idempotent sending, pagination and a hardened Docker image.
+- Add local invite revocation and private invite-file output to the CLI.
+
+- Breaking wire change to the v2 authenticated client handshake.
+- Require subject-bound invites by default and deny unregistered tasks.
+- Enable pinned TLS by default and disable certificate verification bypasses.
+- Enforce expiry and revocation on every request, with optional SQLite persistence.
+- Add connection limits, frame deadlines, identity rate limits, policy hooks and security events.
+- Add Docker-only verification and cross-language TLS regression tests.
+
 ### Changed
 - TLS clients pin the invite certificate and verify CN against invite `peer_id`. `CERT_NONE` / `rejectUnauthorized: false` are no longer the normal path.
-- Lab hatch `LATCH_TLS_INSECURE_LAB=1` remains available and is off by default.
+- The previous lab hatch `LATCH_TLS_INSECURE_LAB=1` is rejected.
 - Encrypted invites include the server `tls_cert` PEM so Python and Node clients can fail closed on a mismatched identity.
 
 ## 0.2.0 — 2026-12-18

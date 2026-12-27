@@ -7,13 +7,13 @@ import { clientTlsOptions } from '../src/tlsutil.js'
 test('two peers local cleartext', async () => {
   const grok = Identity.generate()
   const claude = Identity.generate()
-  const server = new PeerServer(grok, { host: '127.0.0.1', port: 0, encrypted: false })
+  const server = new PeerServer(grok, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: false })
   await server.start()
   try {
     const token = server.invite({ advertiseHost: '127.0.0.1' })
     const result = await new PeerClient(claude, { encrypted: false }).ask(token)
     assert.equal(result.type, 'task.result')
-    assert.equal(result.payload.done, 3)
+    assert.equal(result.payload.server_peer_id, grok.peerId)
   } finally {
     await server.stop()
   }
@@ -22,14 +22,14 @@ test('two peers local cleartext', async () => {
 test('two peers local TLS', async () => {
   const grok = Identity.generate()
   const claude = Identity.generate()
-  const server = new PeerServer(grok, { host: '127.0.0.1', port: 0, encrypted: true })
+  const server = new PeerServer(grok, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: true })
   await server.start()
   try {
     const token = server.invite({ advertiseHost: '127.0.0.1' })
     const result = await new PeerClient(claude, { encrypted: true }).ask(token)
     assert.equal(result.type, 'task.result')
-    assert.equal(result.payload.done, 3)
-    assert.equal(result.payload.errors, 1)
+    assert.equal(result.payload.client_peer_id, claude.peerId)
+    assert.equal(result.payload.server_peer_id, grok.peerId)
   } finally {
     await server.stop()
   }
@@ -37,7 +37,7 @@ test('two peers local TLS', async () => {
 
 test('TLS client verifies pinned invite certificate', async () => {
   const grok = Identity.generate()
-  const server = new PeerServer(grok, { host: '127.0.0.1', port: 0, encrypted: true })
+  const server = new PeerServer(grok, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: true })
   await server.start()
   try {
     const token = server.invite({ advertiseHost: '127.0.0.1' })
@@ -58,7 +58,7 @@ test('TLS client verifies pinned invite certificate', async () => {
 test('TLS client requires invite certificate', async () => {
   const grok = Identity.generate()
   const claude = Identity.generate()
-  const server = new PeerServer(grok, { host: '127.0.0.1', port: 0, encrypted: true })
+  const server = new PeerServer(grok, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: true })
   const [, port] = await server.start()
   try {
     const token = createInvite(grok, { host: '127.0.0.1', port })
@@ -75,7 +75,7 @@ test('TLS client rejects wrong certificate identity', async () => {
   const serverIdent = Identity.generate()
   const inviteIdent = Identity.generate()
   const clientIdent = Identity.generate()
-  const server = new PeerServer(serverIdent, { host: '127.0.0.1', port: 0, encrypted: true })
+  const server = new PeerServer(serverIdent, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: true })
   const [, port] = await server.start()
   try {
     const live = verifyInvite(server.invite({ advertiseHost: '127.0.0.1' }))
@@ -105,13 +105,12 @@ test('lab TLS escape hatch is off by default', () => {
       expectedPeerId: grok.peerId,
     })
     assert.equal(normal.rejectUnauthorized, true)
-    const hatch = clientTlsOptions({
+    assert.throws(() => clientTlsOptions({
       host: '127.0.0.1',
       pinnedCertPem: pem,
       expectedPeerId: grok.peerId,
       insecureLab: true,
-    })
-    assert.equal(hatch.rejectUnauthorized, false)
+    }), /insecure_tls_disabled/)
   } finally {
     if (prev == null) delete process.env.LATCH_TLS_INSECURE_LAB
     else process.env.LATCH_TLS_INSECURE_LAB = prev

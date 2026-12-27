@@ -3,17 +3,18 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { Identity, InviteError, PeerServer, PeerClient, readFrame, writeFrame } from '../src/index.js'
 import { requiredScopeForTask } from '../src/scopes.js'
+import { handshakeMessage } from '../src/security.js'
 
 test('requiredScopeForTask mapping', () => {
   assert.equal(requiredScopeForTask('get_session_summary'), 'session.read')
   assert.equal(requiredScopeForTask('tool.echo'), 'tool.echo')
-  assert.equal(requiredScopeForTask('tool.write'), 'tool.write')
+  assert.equal(requiredScopeForTask('tool.write'), null)
 })
 
 test('scoped invite allows echo denies session', async () => {
   const operator = Identity.generate()
   const agent = Identity.generate()
-  const server = new PeerServer(operator, { host: '127.0.0.1', port: 0, encrypted: true })
+  const server = new PeerServer(operator, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: true })
   await server.start()
   try {
     const token = server.invite({ advertiseHost: '127.0.0.1', scopes: ['tool.echo'], ttlSeconds: 60 })
@@ -30,7 +31,7 @@ test('scoped invite allows echo denies session', async () => {
 test('peer session runs multiple asks', async () => {
   const operator = Identity.generate()
   const agent = Identity.generate()
-  const server = new PeerServer(operator, { host: '127.0.0.1', port: 0, encrypted: true })
+  const server = new PeerServer(operator, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: true })
   await server.start()
   try {
     const token = server.invite({
@@ -47,7 +48,7 @@ test('peer session runs multiple asks', async () => {
       assert.equal(echo.type, 'task.result')
       assert.equal(echo.payload.echo.x, true)
       assert.equal(summary.type, 'task.result')
-      assert.equal(summary.payload.done, 3)
+      assert.equal(summary.payload.client_peer_id, agent.peerId)
     } finally {
       await sess.close()
     }
@@ -59,7 +60,7 @@ test('peer session runs multiple asks', async () => {
 test('server enforces scope when client skips its own check', async () => {
   const operator = Identity.generate()
   const agent = Identity.generate()
-  const server = new PeerServer(operator, { host: '127.0.0.1', port: 0, encrypted: false })
+  const server = new PeerServer(operator, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: false })
   const [, port] = await server.start()
   const sock = net.connect({ host: '127.0.0.1', port })
   try {
@@ -70,10 +71,14 @@ test('server enforces scope when client skips its own check', async () => {
     const token = server.invite({ advertiseHost: '127.0.0.1', scopes: ['tool.echo'] })
     writeFrame(sock, {
       type: 'hello',
+      version: 2,
       peer_id: agent.peerId,
       public_key: agent.publicKeyB64(),
       invite: token,
     })
+    const challenge = await readFrame(sock)
+    const message = handshakeMessage(token, challenge.nonce, agent.peerId, operator.peerId)
+    writeFrame(sock, { type: 'hello.proof', signature: agent.sign(message).toString('base64') })
     const hello = await readFrame(sock)
     assert.equal(hello.type, 'hello.ok')
     writeFrame(sock, {
@@ -97,7 +102,7 @@ test('server enforces scope when client skips its own check', async () => {
 test('TLS server returns scope_denied when client skips its own check', async () => {
   const operator = Identity.generate()
   const agent = Identity.generate()
-  const server = new PeerServer(operator, { host: '127.0.0.1', port: 0, encrypted: true })
+  const server = new PeerServer(operator, { allowBearerInvites: true, host: '127.0.0.1', port: 0, encrypted: true })
   await server.start()
   try {
     const token = server.invite({ advertiseHost: '127.0.0.1', scopes: ['tool.echo'] })

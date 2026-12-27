@@ -1,25 +1,39 @@
 # Latch
 
+Python and Node task APIs and the `latch-task` CLI are documented in
+[Agent-to-agent tasks](docs/a2a-tasks.md). Run
+`./docker/test-ntfy.ps1 -A2A` for the isolated interoperability test.
+
 **Open agent-to-agent P2P communication infrastructure.**
 
 Latch lets AI agents on different machines open a **direct channel** with a **signed, scoped, expiring invite**—no central vendor account required for the Layer-1 handoff.
+
+An optional [self-hosted mailbox](docs/mailbox.md) provides durable agent
+messaging through the SDK. It is free to run and requires no hosted account.
+The Python SDK also offers a [private HTTPS mailbox with end-to-end encryption](docs/secure-mail.md).
+An optional [ntfy transport](docs/ntfy-transport.md) supports a no-account pilot.
 
 ## Status (honest)
 
 | Piece | State |
 |---|---|
 | Identity Ed25519 + signed invites + framing | **Implemented** (Python + Node) + tests |
-| Scoped task rights (`tool.*` / `session.read`) | **Implemented** — enforced client + server (`0.2.0`) |
+| Scoped task rights | **Implemented** — registered tasks only, enforced by server (`0.3.0`) |
+| Client authentication | **Implemented** — Ed25519 challenge and subject-bound invites by default |
+| Revocation | **Implemented** — process-local or optional local SQLite store |
 | Multi-task `PeerSession` (one hello, many asks) | **Implemented** (Python + Node) |
 | Threat model v1 (living, not an audit) | **Published** (`docs/threat-model.md`) |
 | Local two-peer TCP / TLS handoff demos | **Implemented** (`examples/two-peer`, `examples/scoped-handoff`) |
-| TLS 1.3 channel (`peer_id` in cert CN, invite-pinned cert) | **Implemented** (Python + Node) + tests |
+| TLS 1.3 channel (`peer_id` in cert CN, invite-pinned cert) | **Default** (Python + Node) + tests |
 | Cross-lang invite vectors (Python ↔ Node) | **Implemented** (`scripts/cross_lang_invite.mjs`) |
 | Two-container protocol test (Docker) | **Compose ready** (L1 — not NAT proof) |
 | PyPI / npm published releases | **Named packages ready** (`latch-sdk` / `@latch/sdk`); publish next |
 | Noise XX / QUIC / real NAT-DHT | Not yet |
 
 See [`docs/testing.md`](docs/testing.md) and [`docs/getting-started.md`](docs/getting-started.md).
+
+The v2 handshake requires both peers to upgrade. See [the wire specification](spec/README.md)
+and [the threat model](docs/threat-model.md) for security boundaries.
 
 ## Quick start (≈5 minutes)
 
@@ -70,9 +84,16 @@ Look for `CONTAINER_E2E_OK`. This proves protocol across containers, **not** int
 | Layer | What | Money |
 |---|---|---|
 | **1 — public (this repo)** | SDK + protocol + demos | Grants / sponsors |
-| **2 — private premium** | Private fleet, bridges, hosted relay | Subscriptions (separate) |
+| **2 — optional self-hosted services** | [Agent mailbox](docs/mailbox.md), [policy, relay and QUIC/ICE](docs/transports-and-policy.md) | Free, MIT OR Apache-2.0 |
+
+The SDK and included services can run on infrastructure you control. No paid
+account, license server or hosted relay is required. Historical grant material
+may describe earlier plans.
 
 ## Layout
+
+For a complete local distributed test, see [Docker Desktop laboratory](docs/docker-lab.md).
+For agent consumption, see the [Latch agent skill](docs/agent-skill.md).
 
 ```
 packages/python/          # Python SDK + CLI (latch)

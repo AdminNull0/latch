@@ -1,0 +1,147 @@
+x-lab: &lab
+  image: latch-lab:local
+  read_only: true
+  tmpfs:
+    - /tmp:rw,mode=1777,size=64m
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 256
+  mem_limit: 512m
+  init: true
+
+x-start: &start
+  init:
+    condition: service_completed_successfully
+
+services:
+  init:
+    <<: *lab
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.lab
+    command: [init]
+    network_mode: none
+    volumes:
+      - state:/state
+      - server_keys:/keys/server
+      - policy_keys:/keys/policy
+      - relay_keys:/keys/relay
+      - controller_keys:/keys/controller
+      - python1_keys:/keys/python1
+      - python2_keys:/keys/python2
+      - node1_keys:/keys/node1
+      - node2_keys:/keys/node2
+
+  policy:
+    <<: *lab
+    command: [policy]
+    depends_on: *start
+    networks: [control]
+    volumes: [state:/state, policy_keys:/keys]
+
+  relay:
+    <<: *lab
+    command: [relay]
+    depends_on: *start
+    networks: [front, back]
+    volumes: [state:/state, relay_keys:/keys]
+
+  target:
+    <<: *lab
+    command: [target]
+    depends_on:
+      <<: *start
+      policy:
+        condition: service_started
+      relay:
+        condition: service_started
+    networks: [back, control, ice]
+    volumes: [state:/state, server_keys:/keys]
+
+  impairment:
+    <<: *lab
+    command: [impairment]
+    depends_on: *start
+    user: "0:10001"
+    cap_add: [NET_ADMIN]
+    networks: [front, back]
+    volumes: [state:/state]
+
+  stun:
+    <<: *lab
+    command: [stun]
+    depends_on: *start
+    networks: [ice]
+
+  python1:
+    <<: *lab
+    command: [python1]
+    depends_on: *start
+    networks: [front]
+    volumes: [state:/state, python1_keys:/keys]
+
+  python2:
+    <<: *lab
+    command: [python2]
+    depends_on: *start
+    networks: [front, ice]
+    volumes: [state:/state, python2_keys:/keys]
+
+  node1:
+    <<: *lab
+    command: [node1]
+    depends_on: *start
+    networks: [front]
+    volumes: [state:/state, node1_keys:/keys]
+
+  node2:
+    <<: *lab
+    command: [node2]
+    depends_on: *start
+    networks: [front]
+    volumes: [state:/state, node2_keys:/keys]
+
+  controller:
+    <<: *lab
+    command: [controller]
+    environment:
+      LATCH_LAB_LOAD_COUNT: "${LATCH_LAB_LOAD_COUNT:-25}"
+    depends_on:
+      <<: *start
+      target:
+        condition: service_started
+      impairment:
+        condition: service_started
+      stun:
+        condition: service_started
+      python1:
+        condition: service_started
+      python2:
+        condition: service_started
+      node1:
+        condition: service_started
+      node2:
+        condition: service_started
+    networks: [control]
+    volumes: [state:/state, controller_keys:/keys]
+
+networks:
+  front:
+    internal: true
+  back:
+    internal: true
+  control:
+    internal: true
+  ice:
+    internal: true
+
+volumes:
+  state:
+  server_keys:
+  policy_keys:
+  relay_keys:
+  controller_keys:
+  python1_keys:
+  python2_keys:
+  node1_keys:
+  node2_keys:

@@ -20,11 +20,11 @@ def main() -> int:
     server = PeerServer(grok, host="127.0.0.1", port=0, encrypted=True)
     host, port = server.start()
     try:
-        token = server.invite(advertise_host="127.0.0.1")
+        token = server.invite(advertise_host="127.0.0.1", subject_peer_id=claude.peer_id)
         print(json.dumps({"transport": "tls1.3", "listen": f"{host}:{port}", "grok": grok.peer_id}))
         result = PeerClient(claude, encrypted=True).ask(token)
         print(json.dumps(result, indent=2))
-        ok = result.get("type") == "task.result" and result.get("payload", {}).get("done") == 3
+        ok = result.get("type") == "task.result" and result.get("payload", {}).get("server_peer_id") == grok.peer_id
         print("OK" if ok else "FAIL")
         return 0 if ok else 1
     finally:

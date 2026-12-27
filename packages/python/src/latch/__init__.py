@@ -7,6 +7,7 @@ from .peer import PeerClient, PeerServer, PeerSession
 from .scopes import required_scope_for_task
 
 __all__ = [
+    "Agent",
     "Err",
     "Identity",
     "InviteError",
@@ -20,4 +21,11 @@ __all__ = [
     "required_scope_for_task",
 ]
 
-__version__ = "0.2.0"
+
+def __getattr__(name):
+    if name == "Agent":
+        from .agent import Agent
+        return Agent
+    raise AttributeError(name)
+
+__version__ = "0.3.0"

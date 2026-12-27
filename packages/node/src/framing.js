@@ -1,5 +1,5 @@
 /** Length-prefixed JSON framing (mirror of Python). */
-const MAX_FRAME = 16 * 1024 * 1024
+const MAX_FRAME = 1024 * 1024
 
 export function encodeFrame(obj) {
   // Compact JSON — must match Python separators=(",", ":")
@@ -49,10 +49,28 @@ function readExact(socket, n) {
   })
 }
 
-export async function readFrame(socket) {
-  const header = await readExact(socket, 4)
-  const len = header.readUInt32BE(0)
-  if (len > MAX_FRAME) throw new Error('message_too_large')
-  const body = await readExact(socket, len)
-  return JSON.parse(body.toString('utf8'))
+export async function readFrame(socket, maxSize = MAX_FRAME) {
+  const timer = setTimeout(() => socket.destroy(new Error('frame_timeout')), 30000)
+  timer.unref()
+  try {
+    const header = await readExact(socket, 4)
+    const len = header.readUInt32BE(0)
+    if (len > maxSize) throw new Error('message_too_large')
+    const body = await readExact(socket, len)
+    const obj = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('malformed_frame')
+    const pending = [[obj, 0]]
+    let count = 0
+    while (pending.length) {
+      const [value, depth] = pending.pop()
+      if (++count > 10000 || depth > 32) throw new Error('frame_complexity')
+      if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('malformed_frame')
+      if (value && typeof value === 'object') {
+        for (const child of Object.values(value)) pending.push([child, depth + 1])
+      }
+    }
+    return obj
+  } finally {
+    clearTimeout(timer)
+  }
 }

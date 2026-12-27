@@ -1,0 +1,51 @@
+services:
+  mailbox:
+    image: latch-mailbox:dev
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.mailbox
+    command:
+      - serve
+      - --identity
+      - /data/server-identity.json
+      - --clients
+      - /config/clients.json
+      - --database
+      - /data/mailbox.db
+      - --revocations
+      - /data/revocations.db
+      - --invites-dir
+      - /data/invites
+      - --host
+      - 0.0.0.0
+      - --advertise-host
+      - ${LATCH_ADVERTISE_HOST:-127.0.0.1}
+      - --port
+      - "${LATCH_PORT:-18792}"
+    ports:
+      - "127.0.0.1:${LATCH_PORT:-18792}:${LATCH_PORT:-18792}"
+    volumes:
+      - mailbox_data:/data
+      - type: bind
+        source: ${LATCH_CLIENTS_FILE:?Set LATCH_CLIENTS_FILE to an absolute clients.json path}
+        target: /config/clients.json
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 512m
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', ${LATCH_PORT:-18792}), 2).close()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  mailbox_data:

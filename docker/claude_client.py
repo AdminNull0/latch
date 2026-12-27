@@ -33,8 +33,8 @@ def main() -> None:
     result = PeerClient(identity, encrypted=ENCRYPTED).ask(token)
     print(json.dumps(result, indent=2), flush=True)
     assert result["type"] == "task.result"
-    assert result["payload"]["done"] == 3
-    assert result["payload"]["errors"] == 1
+    assert result["payload"]["client_peer_id"] == identity.peer_id
+    assert result["payload"]["server_peer_id"] == result["from"]
     print("CONTAINER_E2E_OK", flush=True)
 
 

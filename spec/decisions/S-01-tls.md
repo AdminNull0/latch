@@ -2,6 +2,10 @@
 
 **Date:** 2026-12-12  
 **Status:** Accepted for v0.2 lab path  
+
+The v2 wire protocol supersedes the lab verification bypass. TLS pinning is
+enabled by default, and verification bypasses are rejected. See
+[`spec/README.md`](../README.md).
 **Decision:** TLS 1.3 with self-signed ECDSA cert; CN = Ed25519 `peer_id`.
 
 ## Why

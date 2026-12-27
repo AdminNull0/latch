@@ -1,6 +1,6 @@
 /** Ed25519 identity + signed invites (protocol v1 frozen; mirror of Python). */
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, linkSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 const ED25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex')
@@ -94,8 +94,11 @@ export class Identity {
 
   save(path) {
     mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(
-      path,
+    const dir = mkdtempSync(dirname(path) + '/.latch-')
+    try {
+      const temp = dir + '/identity.json'
+      writeFileSync(
+      temp,
       JSON.stringify(
         {
           seed: b64urlEncode(this.seed),
@@ -105,8 +108,12 @@ export class Identity {
         null,
         2,
       ) + '\n',
-      { mode: 0o600 },
-    )
+      { mode: 0o600, flag: 'wx' },
+      )
+      linkSync(temp, path)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 
   sign(message) {
@@ -120,7 +127,7 @@ export class Identity {
 
 export function createInvite(
   identity,
-  { host, port, scopes = ['session.read'], ttlSeconds = 3600, expires = null, tlsCert = null } = {},
+  { host, port, scopes = ['session.read'], ttlSeconds = 3600, expires = null, tlsCert = null, subjectPeerId = null } = {},
 ) {
   if (!(port >= 1 && port <= 65535)) throw new Error('port out of range')
   const payload = {
@@ -135,6 +142,10 @@ export function createInvite(
       throw new Error('tls_cert must be a PEM certificate')
     }
     payload.tls_cert = tlsCert
+  }
+  if (subjectPeerId != null) {
+    if (typeof subjectPeerId !== 'string' || !/^[0-9a-f]{64}$/.test(subjectPeerId)) throw new Error('invalid_subject')
+    payload.subject_peer_id = subjectPeerId
   }
   const payloadBytes = canonicalJson(payload)
   const signature = identity.sign(payloadBytes)
@@ -153,19 +164,21 @@ export const Err = {
 
 export function verifyInvite(token, { requiredScope = null, now = null } = {}) {
   const nowTs = now != null ? Math.floor(now) : Math.floor(Date.now() / 1000)
+  if (typeof token !== 'string' || token.length > 65536) throw new InviteError(Err.MALFORMED_TOKEN)
   const parts = token.split('.')
-  if (parts.length !== 2) throw new InviteError(Err.MALFORMED_TOKEN)
+  if (parts.length !== 2 || !parts.every(p => /^[A-Za-z0-9_-]+$/.test(p))) throw new InviteError(Err.MALFORMED_TOKEN)
   let payloadBytes
   let signature
   let payload
   try {
     payloadBytes = b64urlDecode(parts[0])
     signature = b64urlDecode(parts[1])
+    if (b64urlEncode(payloadBytes) !== parts[0] || b64urlEncode(signature) !== parts[1]) throw new Error()
     payload = JSON.parse(payloadBytes.toString('utf8'))
   } catch {
     throw new InviteError(Err.MALFORMED_TOKEN)
   }
-  if (typeof payload.public_key !== 'string' || typeof payload.peer_id !== 'string') {
+  if (!payload || typeof payload.public_key !== 'string' || typeof payload.peer_id !== 'string') {
     throw new InviteError(Err.MALFORMED_TOKEN)
   }
   let publicKeyBytes
@@ -185,18 +198,21 @@ export function verifyInvite(token, { requiredScope = null, now = null } = {}) {
   // Verify over exact payload bytes from the token (not re-canonicalized).
   const ok = cryptoVerify(null, payloadBytes, publicKey, signature)
   if (!ok) throw new InviteError(Err.INVALID_SIGNATURE)
-  if (typeof payload.expires !== 'number' || payload.expires <= nowTs) {
+  if (!Number.isSafeInteger(payload.expires) || payload.expires <= nowTs) {
     throw new InviteError(Err.TOKEN_EXPIRED)
   }
-  if (!Array.isArray(payload.scopes)) throw new InviteError(Err.MALFORMED_TOKEN)
+  if (!Array.isArray(payload.scopes) || !payload.scopes.every(s => typeof s === 'string' && s)) throw new InviteError(Err.MALFORMED_TOKEN)
   if (requiredScope != null && !payload.scopes.includes(requiredScope)) {
     throw new InviteError(Err.scopeNotGranted(requiredScope))
   }
-  if (!payload.address || typeof payload.address.host !== 'string' || payload.address.port == null) {
+  if (!payload.address || typeof payload.address.host !== 'string' || !payload.address.host ||
+      !Number.isInteger(payload.address.port) || payload.address.port < 1 || payload.address.port > 65535) {
     throw new InviteError(Err.MALFORMED_TOKEN)
   }
   if (payload.tls_cert != null && (typeof payload.tls_cert !== 'string' || !payload.tls_cert.includes('BEGIN CERTIFICATE'))) {
     throw new InviteError(Err.MALFORMED_TOKEN)
   }
+  if (payload.subject_peer_id != null && (typeof payload.subject_peer_id !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(payload.subject_peer_id))) throw new InviteError(Err.MALFORMED_TOKEN)
   return payload
 }
