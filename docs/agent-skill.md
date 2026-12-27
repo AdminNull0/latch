@@ -1,5 +1,9 @@
 # Latch agent skill
 
+For the conversational **open channel** and **close channel** workflow, use
+the separate [Latch channel skill](../skills/latch-channel/SKILL.md) and
+[collaboration channel guide](collaboration-channel.md).
+
 The portable skill lives in [skills/latch-agent](../skills/latch-agent/SKILL.md).
 It lets an agent call scoped Latch tasks through a small Python helper.
 The helper uses the existing Python SDK and requires no published package.

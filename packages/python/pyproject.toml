@@ -35,6 +35,7 @@ latch-ice = "latch.ice:main"
 latch-stun = "latch.stun:main"
 latch-secure-mail = "latch.secure_mail:main"
 latch-task = "latch.task_cli:main"
+latch-channel = "latch.channel:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
