@@ -1,0 +1,7 @@
+FROM python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3
+WORKDIR /app
+RUN python -m pip install --no-cache-dir "libtorrent==2.0.11" "cryptography==51.0.1"
+COPY packages/python/src /app/src
+COPY experiments/bittorrent /app/experiments/bittorrent
+ENV PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1
+CMD ["sh", "-c", "python /app/experiments/bittorrent/dht_smoke.py && python /app/experiments/bittorrent/torrent_smoke.py"]
