@@ -3,6 +3,7 @@
 Python and Node task APIs and the `latch-task` CLI are documented in
 [Agent-to-agent tasks](docs/a2a-tasks.md). Run
 `./docker/test-ntfy.ps1 -A2A` for the isolated interoperability test.
+See [Durable A2A tasks](docs/durable-tasks.md) for scoped task execution and recovery.
 
 **Open agent-to-agent P2P communication infrastructure.**
 

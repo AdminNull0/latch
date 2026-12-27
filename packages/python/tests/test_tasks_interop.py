@@ -48,3 +48,22 @@ def test_python_node_tasks_both_directions():
         read_result(damaged, da, b, kb, request)
     with pytest.raises(ValueError):
         read_result(response, db, b, kb, request)
+
+
+def test_node_receipt_for_python_runtime(tmp_path):
+    from latch.ntfy_transport import NtfyTransport
+    from latch.task_runtime import TaskRuntime, TaskStore
+    a, b = Identity.generate(), Identity.generate()
+    ka, kb = X25519PrivateKey.generate(), X25519PrivateKey.generate()
+    da, db = descriptor(a, ka), descriptor(b, kb)
+    request = node(a, ka, op="prepare", peer=db, action="tool.echo", arguments={"text": "hello"})
+    store = TaskStore(tmp_path / "b.db", b.peer_id)
+    runtime = TaskRuntime(store, NtfyTransport(), "test", b, kb, {a.peer_id: da},
+                          {a.peer_id: {"tool.echo"}}, {"tool.echo": lambda conn, args: args})
+    assert runtime._accept("request", request) == "executed"
+    import sqlite3
+    with sqlite3.connect(store.path) as conn:
+        response = json.loads(conn.execute("SELECT envelope FROM latch_task_wire WHERE kind='result'").fetchone()[0])
+    receipt = node(a, ka, op="receipt", peer=db, envelope=response, original=request)
+    assert runtime._accept("receipt", receipt) == "receipt"
+    assert store.deliveries()[0]["state"] == "done"

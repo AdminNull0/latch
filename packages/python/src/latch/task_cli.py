@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -17,13 +18,15 @@ from .tasks import prepare_task, read_task, prepare_result, read_result
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="latch-task")
-    p.add_argument("command", choices=["keygen", "describe", "prepare", "read", "result", "check", "publish", "poll"])
+    p.add_argument("command", choices=["keygen", "describe", "prepare", "read", "result", "check", "publish", "poll", "status"])
     p.add_argument("--dir", required=True, type=Path, help="Private identity directory")
     p.add_argument("--peer", type=Path, help="Pinned public descriptor file")
     p.add_argument("--peer-id", help="Expected peer ID from a trusted channel")
     p.add_argument("--original", type=Path, help="Original sealed task for check")
     p.add_argument("--origin", help="Explicit trusted ntfy HTTPS origin")
     p.add_argument("--topic")
+    p.add_argument("--store", type=Path)
+    p.add_argument("--task-id")
     args = p.parse_args(argv)
     try:
         if args.command == "keygen":
@@ -44,6 +47,11 @@ def main(argv=None):
             own = descriptor(identity, box)
             if args.command == "describe":
                 output = own
+            elif args.command == "status":
+                from .task_runtime import read_task_status
+                if not args.store or not args.store.is_file() or not args.task_id:
+                    raise ValueError("existing store and task ID required")
+                output = read_task_status(args.store, args.task_id, identity, box)
             else:
                 if args.command != "publish":
                     if not args.peer or not args.peer_id:
@@ -74,7 +82,7 @@ def main(argv=None):
                     output = transport.read_envelopes(args.topic, identity.peer_id, {args.peer_id: peer})
         print(json.dumps(output, ensure_ascii=True, separators=(",", ":")))
         return 0
-    except (ValueError, KeyError, TypeError, OSError, InvalidTag):
+    except (ValueError, KeyError, TypeError, OSError, InvalidTag, sqlite3.Error):
         print("Latch task command failed. Check configuration and input.", file=sys.stderr)
         return 1
 

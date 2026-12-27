@@ -1,6 +1,6 @@
 // Local test helper. Private test keys arrive over stdin and are never printed.
 import { createPrivateKey } from 'node:crypto'
-import { Identity, createMailDescriptor, prepareTask, readTask, prepareResult, readResult, Agent, NtfyTransport } from '../packages/node/src/index.js'
+import { Identity, createMailDescriptor, prepareTask, readTask, prepareResult, readResult, prepareResultReceipt, Agent, NtfyTransport } from '../packages/node/src/index.js'
 
 let input = ''
 for await (const chunk of process.stdin) input += chunk
@@ -16,6 +16,7 @@ switch (x.op) {
   case 'read': result = await readTask(x.envelope, x.peer, identity, box); break
   case 'respond': result = await prepareResult(identity, x.peer, x.task_id, x.status, x.result); break
   case 'check': result = await readResult(x.envelope, x.peer, identity, box, x.original); break
+  case 'receipt': result = await prepareResultReceipt(x.envelope, x.peer, identity, box, x.original); break
   case 'delegate': result = await agent.delegate(x.topic, x.peer, x.action, x.arguments); break
   case 'poll': result = await transport.readEnvelopes(x.topic, identity.peerId, { [x.peer.peer_id]: x.peer }); break
   case 'reply': result = await agent.respond(x.topic, x.peer, x.task_id, x.status, x.result); break

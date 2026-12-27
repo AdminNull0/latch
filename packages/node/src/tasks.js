@@ -55,3 +55,10 @@ export async function readResult(envelope, responderDescriptor, identity, boxKey
   encode(value)
   return value
 }
+
+/** Verify a result before signing its delivery receipt. Persist both before publishing. */
+export async function prepareResultReceipt(envelope, responderDescriptor, identity, boxKey, originalTask) {
+  await readResult(envelope, responderDescriptor, identity, boxKey, originalTask)
+  return sealMail(identity, responderDescriptor, responderDescriptor.peer_id,
+    encode({ type: 'latch.task.receipt.v1', task_id: originalTask.id, result_id: envelope.id }))
+}

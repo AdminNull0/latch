@@ -1,5 +1,8 @@
 # Agent-to-agent tasks
 
+For durable scheduling, scoped actions and signed delivery receipts, see
+[Durable A2A tasks](durable-tasks.md).
+
 Python and Node share the Latch secure-mail v1 envelope and the data-only
 `latch.task.v1` and `latch.task.result.v1` payloads. A task ID is the signed
 envelope ID. A result is signed by the intended peer and refers to that ID.

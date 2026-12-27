@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { Identity } from './identity.js'
 import { createMailDescriptor, verifyMailDescriptor } from './secure-mail.js'
 import { NtfyTransport } from './ntfy.js'
+import { readTaskStatus } from './task-status.js'
 import { prepareTask, readTask, prepareResult, readResult } from './tasks.js'
 
 async function input() {
@@ -22,6 +23,7 @@ async function main() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     dir: { type: 'string' }, peer: { type: 'string' }, 'peer-id': { type: 'string' },
     original: { type: 'string' }, origin: { type: 'string' }, topic: { type: 'string' },
+    store: { type: 'string' }, 'task-id': { type: 'string' },
   } })
   const [command] = positionals
   if (positionals.length !== 1 || !values.dir) throw new Error('invalid arguments')
@@ -38,6 +40,10 @@ async function main() {
   }
   const own = createMailDescriptor(identity, box)
   if (command === 'keygen' || command === 'describe') return own
+  if (command === 'status') {
+    if (!values.store || !values['task-id']) throw new Error('store and task ID required')
+    return readTaskStatus(values.store, values['task-id'], identity, box)
+  }
   let peer
   if (command !== 'publish') {
     if (!values.peer || !values['peer-id']) throw new Error('pinned peer required')

@@ -1,10 +1,10 @@
-param([switch]$Public, [switch]$SkipBuild, [switch]$Reliability, [switch]$Outbox, [switch]$Worker, [switch]$A2A)
+param([switch]$Public, [switch]$SkipBuild, [switch]$Reliability, [switch]$Outbox, [switch]$Worker, [switch]$A2A, [switch]$Tasks)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 $container = $null
 try {
-    $localTests = @($Reliability.IsPresent, $Outbox.IsPresent, $Worker.IsPresent, $A2A.IsPresent | Where-Object { $_ })
+    $localTests = @($Reliability.IsPresent, $Outbox.IsPresent, $Worker.IsPresent, $A2A.IsPresent, $Tasks.IsPresent | Where-Object { $_ })
     if ($Public -and $localTests.Count -gt 0) { throw "These tests are local only" }
     if ($localTests.Count -gt 1) { throw "Choose one local test" }
     if (-not $SkipBuild) {
@@ -20,7 +20,9 @@ try {
         $image = "binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d"
         $container = & docker run -d --name $name --network none --cap-drop ALL --security-opt no-new-privileges $image serve --listen-http 127.0.0.1:8080 --cache-file /tmp/cache.db
         if ($LASTEXITCODE -ne 0) { throw "ntfy container failed to start" }
-        if ($A2A) {
+        if ($Tasks) {
+            & docker run --rm --network "container:$container" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --mount $mount -e PYTHONPATH=/repo/packages/python/src -w /repo latch-local-verify:dev python scripts/task_runtime_smoke.py
+        } elseif ($A2A) {
             & docker run --rm --network "container:$container" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --mount $mount -e PYTHONPATH=/repo/packages/python/src -w /repo latch-local-verify:dev python scripts/a2a_smoke.py
         } elseif ($Worker) {
             & docker run --rm --network "container:$container" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --mount $mount -e PYTHONPATH=/repo/packages/python/src -w /repo latch-local-verify:dev python scripts/ntfy_worker_smoke.py
