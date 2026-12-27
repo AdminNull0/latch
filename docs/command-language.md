@@ -1,23 +1,26 @@
 # Latch command language
 
-The Python channel accepts slash commands through `latch-channel command`.
-The Node SDK exposes the same parser, type registry, macro expansion and
-encrypted packet helpers. The Node `latch-command` CLI parses, validates and
-expands data locally. Use the existing TaskRuntime for durable Node tasks.
+Both SDKs provide a persistent `Channel` and a `latch-channel` CLI.
+Slash commands are a local user interface. Agents exchange validated typed
+objects inside encrypted envelopes. The Node `latch-command` CLI also parses,
+validates and expands data locally.
 
-Python's `Channel` exposes `send_message`, `send_context`, `send_secret_ref`
-`request_cancel` and `request_task`. Node's `CommandClient` provides `sendMessage`,
-`sendContext`, `sendSecretRef`, `requestCancel` and `requestTask`. Node direct sends publish
-once. Use the lower-level sealed packet helpers and a durable store when
-retries and receipt tracking are required.
+Python's `Channel` exposes `send`, `send_message`, `send_context`,
+`send_secret_ref`, `request_cancel` and `request_task`. Node's `Channel`
+provides `send`, `sendContext`, `sendSecretRef`, `requestCancel` and
+`submitTask`. Node's lower-level `CommandClient` publishes once and does not
+provide channel negotiation or durable delivery.
 
 ## Upgrade a paired channel
 
-Both peers must install the updated SDK. Stop and restart the local listener
-on both sides with `server off` and `server on`. Check `status` for
-`"features":["latch.commands.v1"]` before sending typed commands. The existing
-plain-text `send` command remains available to older peers. Stopping the
-listener cancels pending deliveries.
+Both peers must install the updated SDK. Finish pending deliveries before
+using `server off`, which cancels queued deliveries. Restart with
+`server on` and check `status` for `latch.commands.v2` and `remote_types`.
+The peers compare individual schema digests. Policy changes are advertised
+automatically. The old `latch.commands.v1` handshake is incompatible.
+Raw text requires `compat on` on both peers and the explicit `send-legacy`
+command. Normal `send` always creates a typed message.
+See [the wire contract](../spec/channel-negotiation.v2.md).
 
 ## Commands
 
@@ -63,8 +66,9 @@ latch-channel policy revoke action review.python
 ```
 
 Grant an action on the **receiving** peer to enable its registered handler.
-The built-in handlers are `tool.echo` and `review.python`. The latter parses
-source without executing it. Task requests, results and receipts use the
+The Python built-in handlers are `tool.echo` and `review.python`. The latter
+parses source without executing it. Node includes `tool.echo` and accepts
+locally registered synchronous handlers through the SDK constructor. Task requests, results and receipts use the
 existing durable task protocol. A sender must explicitly authorize dispatch.
 
 ```sh
@@ -153,7 +157,8 @@ const envelope = await sealCommandMessage(identity, peerDescriptor, peerId, sess
 const packet = await openChannelPacket(received, pinnedPeer, identity, boxKey, sessionId)
 ```
 
-Use `sealChannelControl` for signed open, close and acknowledgement packets.
+Use the persistent `Channel` for negotiated sessions. Low-level control helpers
+are available for protocol tooling and do not implement the negotiation.
 Persist and correlate receipts and deduplicate before application processing.
 After verifying and authorizing a cancellation packet, pass its authenticated
 sender and task ID to `TaskRuntime.cancelIncoming`. It requires the peer's

@@ -80,8 +80,8 @@ export async function sealMail(identity, recipientDescriptor, peerId, text,
   return { ...data, signature: identity.sign(signed('latch-mail-envelope-v1', data)).toString('hex') }
 }
 
-export async function openMail(envelope, senderDescriptor, identity, boxKey) {
-  const raw = verifyMailEnvelope(envelope, senderDescriptor)
+export async function openMail(envelope, senderDescriptor, identity, boxKey, options = {}) {
+  const raw = verifyMailEnvelope(envelope, senderDescriptor, options)
   requireValid(envelope.recipient === identity.peerId)
   const { ciphertext, signature, ...meta } = envelope
   const jwk = boxKey.export({ format: 'jwk' })

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- Add a persistent Node channel runtime and CLI compatible with Python state.
+- Send structured messages by default and negotiate individual schema digests.
+- Require explicit bilateral opt-in for raw text and local grants for tasks.
+- Add Docker tests for Python–Node delivery, tasks and schema changes.
+- Break compatibility with the v1 command handshake. Upgrade both peers together.
+
 ## 0.4.0
 
 - Add interoperable encrypted A2A tasks, Node and Python CLIs and durable runtimes.

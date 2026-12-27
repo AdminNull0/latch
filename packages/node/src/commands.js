@@ -1,5 +1,7 @@
 /** Strict, data-only collaboration commands and locally registered types. */
 import { sealMail, openMail, createMailDescriptor, verifyMailDescriptor } from './secure-mail.js'
+import { createHash } from 'node:crypto'
+import { validateAdvertisement } from './channel-negotiation.js'
 
 const namePattern = /^[a-z][a-z0-9_.-]{0,63}$/
 const refPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/
@@ -54,6 +56,17 @@ export class TypeRegistry {
       Object.keys(value.body).every(k => Object.hasOwn(fields, k) && check(value.body[k], fields[k])) &&
       asciiSize(value) <= 3000)
     return value
+  }
+  fingerprints(names) {
+    const sorted = x => Array.isArray(x) ? x.map(sorted) : object(x)
+      ? Object.fromEntries(Object.keys(x).sort().map(k => [k, sorted(x[k])])) : x
+    return Object.fromEntries([...new Set(names)].sort().map(type => {
+      const schema = this.schemas.get(type)
+      valid(schema)
+      const [required, optional] = schema
+      const digest = createHash('sha256').update(JSON.stringify(sorted({ type, required, optional })), 'ascii').digest('hex')
+      return [type, digest]
+    }))
   }
 }
 export const commandTypes = new TypeRegistry()
@@ -180,10 +193,10 @@ export async function openCommandMessage(envelope, peer, identity, box, session,
 }
 
 /** Seal a channel control packet for a pinned peer. Persist before publishing. */
-export async function sealChannelControl(identity, peer, peerId, session, label, kind, reply = null) {
+export async function sealChannelControl(identity, peer, peerId, session, label, kind, reply = null, advertisement = null) {
   valid(check(session, 'uuid') && check(label, 'label') && ['open', 'close', 'ack'].includes(kind))
-  valid(kind === 'ack' ? check(reply, 'uuid') : reply === null)
-  const body = kind === 'open' ? { features: ['latch.commands.v1'] } : null
+  valid(kind === 'ack' ? check(reply, 'uuid') : kind === 'open' ? reply === null || check(reply, 'uuid') : reply === null)
+  const body = kind === 'open' ? validateAdvertisement(advertisement) : null
   const packet = { v: 1, session, kind, label, body, reply }
   return sealMail(identity, peer, peerId, JSON.stringify(packet))
 }
@@ -194,15 +207,15 @@ export async function openChannelPacket(envelope, peer, identity, box, session, 
   valid(object(packet) && Object.keys(packet).length === 6 && packet.v === 1 &&
     packet.session === session && check(packet.label, 'label') &&
     ['open', 'close', 'ack', 'message', 'typed'].includes(packet.kind))
-  if (packet.kind === 'ack') valid(check(packet.reply, 'uuid') && packet.body === null)
+  if (packet.kind === 'open') {
+    valid(packet.reply === null || check(packet.reply, 'uuid'))
+    validateAdvertisement(packet.body)
+  } else if (packet.kind === 'ack') valid(check(packet.reply, 'uuid') && packet.body === null)
   else {
     valid(packet.reply === null)
     if (packet.kind === 'typed') registry.validate(packet.body)
     else if (packet.kind === 'message') valid(check(packet.body, 'text'))
     else if (packet.kind === 'close') valid(packet.body === null)
-    else valid(packet.body === null || (object(packet.body) && Object.keys(packet.body).length === 1 &&
-      Array.isArray(packet.body.features) && packet.body.features.length === 1 &&
-      packet.body.features[0] === 'latch.commands.v1'))
   }
   return packet
 }

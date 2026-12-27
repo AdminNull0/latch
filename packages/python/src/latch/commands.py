@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 import uuid
 
@@ -73,6 +74,16 @@ class TypeRegistry:
         if len(json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode()) > 3000:
             raise ValueError("typed message too large")
         return value
+
+    def fingerprints(self, names):
+        """Return stable schema digests for explicitly selected local types."""
+        result = {}
+        for name in sorted(set(names)):
+            required, optional = self.schemas[name]
+            schema = {"type": name, "required": required, "optional": optional}
+            encoded = json.dumps(schema, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+            result[name] = hashlib.sha256(encoded.encode("ascii")).hexdigest()
+        return result
 
 
 REGISTRY = TypeRegistry()

@@ -7,10 +7,10 @@ upload packages or create tags.
 Commit and review the release source first. From a clean working tree run
 
 ```powershell
-.\docker\release.ps1 -Version 0.4.0
+.\docker\release.ps1 -Version 0.5.0
 ```
 
-The output is `dist/release/0.4.0`. The build uses pinned base image digests,
+The output is `dist/release/0.5.0`. The build uses pinned base image digests,
 checks package versions and archive contents, installs both packages in
 containers, and checks their runtime exports. Building requires access to
 package registries. Verify `SHA256SUMS` and retain the manifest with the

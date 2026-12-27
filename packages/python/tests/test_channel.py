@@ -14,6 +14,8 @@ from latch.channel import Channel, offer_data, pair, setup
 from latch.channel import _write_config
 from latch.command_policy import defaults
 from latch.commands import typed
+from latch.commands import TypeRegistry
+from latch.negotiation import advertisement, validate_advertisement
 from latch.ntfy_transport import NtfyTransport
 
 
@@ -40,7 +42,8 @@ def test_pairing_and_private_state(tmp_path):
         channel.send("not open")
     assert channel.start(60)
     assert not channel.start(60)
-    channel.send("private context")
+    with pytest.raises(ValueError, match="negotiated"):
+        channel.send("private context")
     assert b"private context" not in (a / "channel.sqlite").read_bytes()
     assert channel.close()
     with pytest.raises(ValueError):
@@ -67,7 +70,6 @@ def test_server_off_cancels_and_fences_listener(tmp_path):
     a, _, _, _ = paired(tmp_path)
     channel = Channel(a)
     channel.start(60)
-    channel.send("queued context")
     helper = Path(__file__).resolve().parents[3] / "skills/latch-channel/scripts/channel.py"
     output = subprocess.check_output(
         [sys.executable, str(helper), "--state", str(a), "server", "off"], text=True)
@@ -77,6 +79,22 @@ def test_server_off_cancels_and_fences_listener(tmp_path):
     output = subprocess.check_output(
         [sys.executable, str(helper), "--state", str(a), "server", "status"], text=True)
     assert not json.loads(output)["listener_alive"]
+
+
+def test_schema_negotiation_is_strict_and_order_independent():
+    a, b = TypeRegistry(), TypeRegistry()
+    a.register("org.example.patch.v1", {"diff": "text", "name": "label"})
+    b.register("org.example.patch.v1", {"name": "label", "diff": "text"})
+    names = ["org.example.patch.v1"]
+    assert a.fingerprints(names) == b.fingerprints(names)
+    b.schemas[names[0]] = ({"diff": "label", "name": "label"}, {})
+    assert a.fingerprints(names) != b.fingerprints(names)
+    ad = {**advertisement(a, {"types": names}), "revision": 1}
+    assert validate_advertisement(ad) == ad
+    for invalid in ({**ad, "revision": 0}, {**ad, "types": {"bad": "123"}},
+                    {**ad, "features": ["unknown"]}):
+        with pytest.raises(ValueError):
+            validate_advertisement(invalid)
 
 
 @pytest.mark.skipif(os.environ.get("LATCH_TEST_NTFY") != "1", reason="requires isolated ntfy container")
@@ -90,6 +108,10 @@ def test_real_channel_lifecycle(tmp_path):
     for thread in threads:
         thread.start()
     try:
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline and not all(c.status()["features"] for c in (left, right)):
+            time.sleep(0.25)
+        assert all(c.status()["features"] for c in (left, right))
         left.send("pepinos con miel")
         right.send("received")
         deadline = time.monotonic() + 25
@@ -100,10 +122,24 @@ def test_real_channel_lifecycle(tmp_path):
             if lmessages and rmessages and not left.status()["pending"] and not right.status()["pending"]:
                 break
             time.sleep(0.25)
-        assert [m["text"] for m in lmessages] == ["received"]
-        assert [m["text"] for m in rmessages] == ["pepinos con miel"]
+        assert [m["value"]["body"]["text"] for m in lmessages] == ["received"]
+        assert [m["value"]["body"]["text"] for m in rmessages] == ["pepinos con miel"]
         assert left.status()["pending"] == right.status()["pending"] == 0
         assert left.inbox() == right.inbox() == []
+        with pytest.raises(PermissionError):
+            left.send_legacy("disabled")
+        left.set_legacy(True)
+        right.set_legacy(True)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and not all("latch.text.v1" in c.status()["features"] for c in (left, right)):
+            time.sleep(0.25)
+        assert all("latch.text.v1" in c.status()["features"] for c in (left, right))
+        left.send_legacy("explicit legacy")
+        legacy = []
+        while time.monotonic() < deadline and not legacy:
+            legacy.extend(right.inbox())
+            time.sleep(0.25)
+        assert legacy[0]["text"] == "explicit legacy"
         left.close()
         for thread in threads:
             thread.join(timeout=20)

@@ -34,6 +34,31 @@ source command is `python -m latch.channel` when the SDK is on the Python path.
 The default private state directory is `~/.latch/channel`. Pass
 `--state PATH` before the command to use a different directory.
 
+## Node
+
+Node 22.13 or newer can run the same channel without Python. From the checkout,
+install the Node dependencies and use the source CLI.
+
+```sh
+npm ci --prefix packages/node
+node packages/node/src/channel-cli.js --help
+```
+
+Use the commands below in place of `latch-channel` with the Node source CLI.
+The npm package also exposes `latch-channel` when installed. If both SDKs are
+installed, use the explicit source path to select a runtime. The Python and
+Node implementations share the state format. Run only one listener per state
+directory.
+
+Both SDKs expose a `Channel` for applications. In Node, construct it with a
+paired private directory, call `await channel.start()`, and run
+`channel.run({ signal })` in the host process. Use `await channel.send(text)`
+or `await channel.sendContext(label, text)` after negotiation. Call
+`channel.stop()` to cancel queued deliveries and stop the listener. For a
+graceful peer notification, call `await channel.close()` and keep the listener
+running until it exits. Node applications can supply locally trusted synchronous
+task handlers through the constructor.
+
 ## Pair once
 
 On Codex's machine, create a local identity and a public offer.
@@ -71,6 +96,10 @@ Tell each agent **open channel**. The skill runs `latch-channel open` and checks
 `latch-channel status`. The default listening window is one hour. Use
 `open --seconds 7200` for a longer window, up to 24 hours. Both peers need to
 open the channel. `remote=1` indicates that an open notification was received.
+Check `status` for `latch.commands.v2` and the matching type in `remote_types`
+before sending. Both peers must advertise the same schema digest. The default
+`send` creates a `latch.message.v1` packet. See
+[command language](command-language.md) for context, extensions and permissions.
 
 ```sh
 printf '%s' 'The build passed. Please review the parser.' | latch-channel send

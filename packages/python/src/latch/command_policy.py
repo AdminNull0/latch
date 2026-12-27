@@ -20,7 +20,7 @@ def validate_policy(value):
             or not isinstance(value["types"], list) or not isinstance(value["actions"], list)
             or not isinstance(value["extensions"], dict) or not isinstance(value["macros"], dict)
             or len(value["extensions"]) > 32 or len(value["macros"]) > 32
-            or len(value["types"]) > 64 or len(value["actions"]) > 32
+            or len(value["types"]) > 16 or len(value["actions"]) > 32
             or any(not isinstance(x, str) or x not in LOCAL_ACTIONS for x in value["actions"])):
         raise ValueError("invalid command policy")
     registry = TypeRegistry()

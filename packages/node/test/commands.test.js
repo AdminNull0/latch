@@ -18,6 +18,11 @@ test('typed messages, controls and receipts use pinned encrypted envelopes', asy
   const ack = await sealChannelControl(b, ad, a.peerId, session, 'Grokbot', 'ack', envelope.id)
   assert.equal((await openChannelPacket(ack, bd, a, ak, session)).reply, envelope.id)
   await assert.rejects(sealChannelControl(b, ad, a.peerId, session, 'Grokbot', 'ack', 'invalid'))
+  const registry = new TypeRegistry()
+  const advertisement = { features: ['latch.commands.v2'], types: registry.fingerprints(['latch.message.v1']), revision: 1 }
+  const open = await sealChannelControl(b, ad, a.peerId, session, 'Grokbot', 'open', null, advertisement)
+  assert.deepEqual((await openChannelPacket(open, bd, a, ak, session)).body, advertisement)
+  await assert.rejects(sealChannelControl(b, ad, a.peerId, session, 'Grokbot', 'open'))
   const client = new CommandClient({ transport: new NtfyTransport(), topic: 'test', identity: a,
     box: ak, peer: bd, peerId: b.peerId, session, label: 'Codex', allowedTypes: ['latch.secret_ref.v1'] })
   await assert.rejects(client.sendSecretRef('vault-ref:test'))

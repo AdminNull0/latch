@@ -29,7 +29,7 @@ try {
         $container = & docker run -d --name $name --network none --cap-drop ALL --security-opt no-new-privileges $image serve --listen-http 127.0.0.1:8080 --cache-file /tmp/cache.db @limits
         if ($LASTEXITCODE -ne 0) { throw "ntfy container failed to start" }
         if ($Channel) {
-            & docker run --rm --network "container:$container" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --mount $mount -e LATCH_TEST_NTFY=1 -e PYTHONPATH=/repo/packages/python/src -w /repo latch-local-verify:dev python -m pytest -q -p no:cacheprovider packages/python/tests/test_channel.py
+            & docker run --rm --network "container:$container" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --mount $mount -e LATCH_TEST_NTFY=1 -e PYTHONPATH=/repo/packages/python/src -w /repo latch-local-verify:dev python -m pytest -q -p no:cacheprovider packages/python/tests/test_channel.py packages/python/tests/test_channel_node.py
         } elseif ($Soak) {
             & docker run --rm --network "container:$container" --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp --mount $mount -e PYTHONPATH=/repo/packages/python/src -w /repo latch-local-verify:dev python scripts/task_mesh_soak.py --seconds $SoakSeconds
         } elseif ($Mesh) {

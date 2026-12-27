@@ -19,6 +19,7 @@ from cryptography.exceptions import InvalidTag
 from .identity import Identity
 from .commands import parse_command, expand_macro, _json
 from .command_policy import load_policy, validate_policy, LOCAL_ACTIONS
+from .negotiation import COMMANDS, TASKS, TEXT, advertisement, validate_advertisement
 from .ntfy_transport import NtfyTransport
 from .secure_mail import (_box_key, _new_file, _private_database, canonical, descriptor,
                           open_envelope, seal, verify_descriptor)
@@ -77,6 +78,12 @@ class Channel:
                 CREATE TABLE IF NOT EXISTS capabilities (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), features TEXT NOT NULL);
                 INSERT OR IGNORE INTO capabilities VALUES(1,'[]');
+                CREATE TABLE IF NOT EXISTS negotiation (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    revision INTEGER NOT NULL DEFAULT 0, remote_revision INTEGER NOT NULL DEFAULT 0,
+                    advertised TEXT NOT NULL DEFAULT '', remote_types TEXT NOT NULL DEFAULT '{}',
+                    legacy INTEGER NOT NULL DEFAULT 0);
+                INSERT OR IGNORE INTO negotiation(singleton) VALUES(1);
             """)
             db.execute("INSERT OR IGNORE INTO state(singleton,session,owner) VALUES(1,?,?)",
                        (self.session, self.identity.peer_id))
@@ -116,24 +123,46 @@ class Channel:
             db.execute("UPDATE state SET desired=1,deadline=?,remote=0,opened=?,accept_after=?",
                        (now + seconds, now, now if row["opened"] else 0))
             db.execute("UPDATE capabilities SET features='[]'")
-            self._queue(db, "open", {"features": ["latch.commands.v1"]})
+            self._advertise(db)
         return True
 
     def send(self, text):
+        """Send a structured message. Raw text requires explicit compatibility mode."""
+        return self.send_message(text)
+
+    def _advertise(self, db, reply=None):
+        policy, registry = load_policy(self.root)
+        row = db.execute("SELECT * FROM negotiation").fetchone()
+        body = advertisement(registry, policy, bool(row["legacy"]))
+        encoded = json.dumps(body, sort_keys=True, separators=(",", ":"))
+        revision = row["revision"] + 1
+        db.execute("UPDATE negotiation SET revision=?,advertised=?", (revision, encoded))
+        self._queue(db, "open", {**body, "revision": revision}, reply=reply)
+
+    def set_legacy(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("expected boolean")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("UPDATE negotiation SET legacy=?", (int(enabled),))
+        return {"legacy": enabled}
+
+    def send_legacy(self, text):
         if not isinstance(text, str) or not 1 <= len(text.encode()) <= MAX_TEXT:
             raise ValueError("message must contain 1 to 2000 UTF-8 bytes")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT desired,deadline FROM state").fetchone()
-            if row["desired"] != 1 or row["deadline"] <= int(time.time()):
-                raise ValueError("channel is closed")
+            self._require_commands(db)
+            features = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
+            if TEXT not in features or not db.execute("SELECT legacy FROM negotiation").fetchone()[0]:
+                raise PermissionError("legacy text not negotiated")
             if db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0").fetchone()[0] >= 1000:
                 raise ValueError("outbox full")
             return self._queue(db, "message", text)
 
     def _require_commands(self, db):
         features = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
-        if "latch.commands.v1" not in features:
+        if COMMANDS not in features:
             raise ValueError("peer has not negotiated command support")
         state = db.execute("SELECT desired,deadline FROM state").fetchone()
         if state["desired"] != 1 or state["deadline"] <= int(time.time()):
@@ -151,6 +180,9 @@ class Channel:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self._require_commands(db)
+            remote = json.loads(db.execute("SELECT remote_types FROM negotiation").fetchone()[0])
+            if remote.get(value["type"]) != registry.fingerprints([value["type"]])[value["type"]]:
+                raise PermissionError("type schema not negotiated")
             if db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0").fetchone()[0] >= 1000:
                 raise ValueError("outbox full")
             return self._queue(db, "typed", value)
@@ -189,6 +221,8 @@ class Channel:
             raise PermissionError("task dispatch requires local authorization")
         with closing(self.connect()) as db:
             self._require_commands(db)
+            if TASKS not in json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0]):
+                raise PermissionError("task support not negotiated")
         return self.task_runtime().submit(self.peer["peer_id"], action, arguments)
 
     def request_task(self, action, arguments, *, authorized=False):
@@ -235,6 +269,8 @@ class Channel:
             row["unread"] = db.execute("SELECT COUNT(*) FROM incoming WHERE seen=0").fetchone()[0]
             row["listener_error"] = db.execute("SELECT error FROM listener").fetchone()[0]
             row["features"] = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
+            row["remote_types"] = json.loads(db.execute("SELECT remote_types FROM negotiation").fetchone()[0])
+            row["legacy"] = bool(db.execute("SELECT legacy FROM negotiation").fetchone()[0])
         row["listener_alive"] = int(time.time()) - row["heartbeat"] < 15
         row["state"] = {0: "closed", 1: "open", 2: "closing"}[row.pop("desired")]
         if row["state"] != "closed" and row["deadline"] <= int(time.time()):
@@ -261,7 +297,8 @@ class Channel:
     def tick(self, *, token=None):
         now = int(time.time())
         config = _read(self.root / "channel.json")
-        if config["session"] != self.session or config["peer_id"] != self.config["peer_id"]:
+        if (config["session"] != self.session or config["peer_id"] != self.config["peer_id"]
+                or config["topic"] != self.config["topic"]):
             raise ValueError("channel configuration changed")
         self.config["label"] = config["label"]
         with closing(self.connect()) as db, db:
@@ -272,6 +309,13 @@ class Channel:
             if row["desired"] == 0 or row["deadline"] <= now:
                 db.execute("UPDATE state SET desired=0,heartbeat=0")
                 return False
+            if row["desired"] == 1:
+                policy, registry = load_policy(self.root)
+                negotiation = db.execute("SELECT * FROM negotiation").fetchone()
+                current = advertisement(registry, policy, bool(negotiation["legacy"]))
+                encoded = json.dumps(current, sort_keys=True, separators=(",", ":"))
+                if encoded != negotiation["advertised"]:
+                    self._advertise(db)
         if self.peer is None:
             raise ValueError("peer not paired")
         events = self.transport.read_events(self.config["topic"], self.identity.peer_id,
@@ -280,6 +324,10 @@ class Channel:
         runtime = self.task_runtime() if (self.root / "tasks.sqlite").exists() else None
         remote_closed = False
         for event_id, envelope in events:
+            event_key = event_id + ":" + envelope["id"]
+            with closing(self.connect()) as db:
+                if db.execute("SELECT 1 FROM events WHERE id=?", (event_key,)).fetchone():
+                    continue
             try:
                 packet = _json(open_envelope(envelope, self.peer, self.identity, self.box))
             except (ValueError, UnicodeError, InvalidTag, RecursionError):
@@ -292,6 +340,10 @@ class Channel:
                               and envelope["created"] >= local["accept_after"])
                     owned = self._owns_listener(db, token)
                 if active and owned:
+                    with closing(self.connect()) as db:
+                        features = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
+                    if TASKS not in features:
+                        continue
                     runtime = runtime or self.task_runtime()
                     try:
                         runtime.accept(event_id, envelope)
@@ -300,11 +352,30 @@ class Channel:
                         pass
                 continue
             if (not isinstance(packet, dict) or set(packet) != {"v", "session", "kind", "label", "body", "reply"}
-                    or packet["v"] != 1 or packet["session"] != self.session
+                    or type(packet["v"]) is not int or packet["v"] != 1 or packet["session"] != self.session
                     or packet["kind"] not in ("open", "message", "typed", "close", "ack")
-                    or not isinstance(packet["label"], str) or len(packet["label"]) > 80):
+                    or not isinstance(packet["label"], str)
+                    or not 1 <= len(packet["label"].encode()) <= 80):
                 continue
             kind = packet["kind"]
+            if kind == "ack":
+                try:
+                    _uuid(packet["reply"])
+                except (ValueError, TypeError):
+                    continue
+                if packet["body"] is not None:
+                    continue
+            elif kind != "open" and packet["reply"] is not None:
+                continue
+            if kind == "close" and packet["body"] is not None:
+                continue
+            if kind == "open":
+                try:
+                    validate_advertisement(packet["body"])
+                    if packet["reply"] is not None:
+                        _uuid(packet["reply"])
+                except (ValueError, TypeError):
+                    continue
             if kind == "typed":
                 try:
                     registry.validate(packet["body"])
@@ -322,9 +393,20 @@ class Channel:
                 local = db.execute("SELECT accept_after,desired FROM state").fetchone()
                 if kind in ("message", "typed") and local["desired"] != 1:
                     continue
-                if kind in ("message", "typed", "close") and envelope["created"] < local["accept_after"]:
+                if kind in ("open", "message", "typed", "close") and envelope["created"] < local["accept_after"]:
                     continue
-                event_key = event_id + ":" + envelope["id"]
+                if kind == "open" and local["desired"] != 1:
+                    continue
+                if kind in ("message", "typed"):
+                    negotiation = db.execute("SELECT * FROM negotiation").fetchone()
+                    features = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
+                    if kind == "message" and (not negotiation["legacy"] or TEXT not in features):
+                        continue
+                    if kind == "typed":
+                        name = packet["body"]["type"]
+                        remote = json.loads(negotiation["remote_types"])
+                        if COMMANDS not in features or remote.get(name) != registry.fingerprints([name])[name]:
+                            continue
                 if db.execute("SELECT 1 FROM events WHERE id=?", (event_key,)).fetchone():
                     continue
                 db.execute("DELETE FROM events WHERE expires<=?", (now,))
@@ -349,10 +431,14 @@ class Channel:
                     self._queue(db, "ack", reply=envelope["id"])
                     if kind == "open":
                         db.execute("UPDATE state SET remote=1")
-                        features = packet["body"]
-                        supported = (["latch.commands.v1"] if isinstance(features, dict)
-                                     and features.get("features") == ["latch.commands.v1"] else [])
-                        db.execute("UPDATE capabilities SET features=?", (json.dumps(supported),))
+                        body = packet["body"]
+                        revision = db.execute("SELECT remote_revision FROM negotiation").fetchone()[0]
+                        if body["revision"] > revision:
+                            db.execute("UPDATE capabilities SET features=?", (json.dumps(body["features"]),))
+                            db.execute("UPDATE negotiation SET remote_revision=?,remote_types=?",
+                                       (body["revision"], json.dumps(body["types"], sort_keys=True)))
+                            if packet["reply"] is None:
+                                self._advertise(db, reply=envelope["id"])
                     elif kind == "close":
                         db.execute("UPDATE outgoing SET acked=2 WHERE acked=0")
                         db.execute("UPDATE state SET desired=2,deadline=? WHERE desired=1", (now + 60,))
@@ -606,7 +692,10 @@ def main():
     sub.add_argument("label")
     sub = commands.add_parser("open")
     sub.add_argument("--seconds", type=int, default=SESSION_SECONDS)
-    commands.add_parser("send", help="Read message text from stdin")
+    commands.add_parser("send", help="Read a structured message from stdin")
+    commands.add_parser("send-legacy", help="Send raw text only when compatibility is negotiated")
+    sub = commands.add_parser("compat", help="Configure explicit legacy text compatibility")
+    sub.add_argument("mode", choices=("on", "off"))
     commands.add_parser("inbox")
     sub = commands.add_parser("wait", help="Wait briefly for unread messages")
     sub.add_argument("--seconds", type=int, default=30)
@@ -708,6 +797,10 @@ def main():
                 result = channel.status()
             elif args.command == "send":
                 result = {"id": channel.send(sys.stdin.read(MAX_TEXT + 1))}
+            elif args.command == "send-legacy":
+                result = {"id": channel.send_legacy(sys.stdin.read(MAX_TEXT + 1))}
+            elif args.command == "compat":
+                result = channel.set_legacy(args.mode == "on")
             elif args.command == "inbox":
                 result = {"messages": channel.inbox()}
             elif args.command == "wait":
