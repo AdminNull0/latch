@@ -14,6 +14,7 @@ COPY --from=node /deps/node_modules /app/packages/node/node_modules
 COPY examples /app/examples
 COPY scripts /app/scripts
 COPY skills /app/skills
+COPY spec /app/spec
 COPY docker /app/docker
 ENV PYTHONPATH=/app/packages/python/src
 ENV LATCH_INTEROP=1

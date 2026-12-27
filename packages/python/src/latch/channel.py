@@ -17,6 +17,8 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.exceptions import InvalidTag
 
 from .identity import Identity
+from .commands import parse_command, expand_macro, _json
+from .command_policy import load_policy, validate_policy, LOCAL_ACTIONS
 from .ntfy_transport import NtfyTransport
 from .secure_mail import (_box_key, _new_file, _private_database, canonical, descriptor,
                           open_envelope, seal, verify_descriptor)
@@ -72,6 +74,9 @@ class Channel:
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT, until INTEGER NOT NULL DEFAULT 0,
                     error TEXT);
                 INSERT OR IGNORE INTO listener(singleton) VALUES(1);
+                CREATE TABLE IF NOT EXISTS capabilities (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), features TEXT NOT NULL);
+                INSERT OR IGNORE INTO capabilities VALUES(1,'[]');
             """)
             db.execute("INSERT OR IGNORE INTO state(singleton,session,owner) VALUES(1,?,?)",
                        (self.session, self.identity.peer_id))
@@ -110,7 +115,8 @@ class Channel:
             db.execute("UPDATE outgoing SET acked=2 WHERE acked=0")
             db.execute("UPDATE state SET desired=1,deadline=?,remote=0,opened=?,accept_after=?",
                        (now + seconds, now, now if row["opened"] else 0))
-            self._queue(db, "open")
+            db.execute("UPDATE capabilities SET features='[]'")
+            self._queue(db, "open", {"features": ["latch.commands.v1"]})
         return True
 
     def send(self, text):
@@ -125,6 +131,76 @@ class Channel:
                 raise ValueError("outbox full")
             return self._queue(db, "message", text)
 
+    def _require_commands(self, db):
+        features = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
+        if "latch.commands.v1" not in features:
+            raise ValueError("peer has not negotiated command support")
+        state = db.execute("SELECT desired,deadline FROM state").fetchone()
+        if state["desired"] != 1 or state["deadline"] <= int(time.time()):
+            raise ValueError("channel is closed")
+
+    def send_typed(self, value, *, allow_sensitive=False, allow_cancel=False):
+        policy, registry = load_policy(self.root)
+        registry.validate(value)
+        if value["type"] not in policy["types"]:
+            raise PermissionError("type denied")
+        if value["type"] == "latch.secret_ref.v1" and not allow_sensitive:
+            raise PermissionError("sensitive reference requires explicit authorization")
+        if value["type"] == "latch.cancel.v1" and not allow_cancel:
+            raise PermissionError("cancellation requires explicit authorization")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            self._require_commands(db)
+            if db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0").fetchone()[0] >= 1000:
+                raise ValueError("outbox full")
+            return self._queue(db, "typed", value)
+
+    def send_message(self, text):
+        return self.send_typed({"type": "latch.message.v1", "body": {"text": text}})
+
+    def send_context(self, label, text, *, revision=None):
+        body = {"label": label, "text": text}
+        if revision is not None:
+            body["revision"] = revision
+        return self.send_typed({"type": "latch.context.v1", "body": body})
+
+    def send_secret_ref(self, reference, *, authorized=False):
+        return self.send_typed({"type": "latch.secret_ref.v1", "body": {"reference": reference}},
+                               allow_sensitive=authorized is True)
+
+    def request_cancel(self, task_id, *, authorized=False):
+        return self.send_typed({"type": "latch.cancel.v1", "body": {"task_id": task_id}},
+                               allow_cancel=authorized is True)
+
+    def task_runtime(self):
+        from .task_runtime import TaskStore, TaskRuntime
+        from .review import review_python
+        policy, _ = load_policy(self.root)
+        if not self.peer:
+            raise ValueError("peer not paired")
+        handlers = {"tool.echo": lambda db, args: args, "review.python": review_python}
+        return TaskRuntime(TaskStore(self.root / "tasks.sqlite", self.identity.peer_id),
+                           self.transport, self.config["topic"], self.identity, self.box,
+                           {self.peer["peer_id"]: self.peer},
+                           {self.peer["peer_id"]: policy["actions"]}, handlers)
+
+    def submit_task(self, action, arguments, *, authorized=False):
+        if not authorized:
+            raise PermissionError("task dispatch requires local authorization")
+        with closing(self.connect()) as db:
+            self._require_commands(db)
+        return self.task_runtime().submit(self.peer["peer_id"], action, arguments)
+
+    def request_task(self, action, arguments, *, authorized=False):
+        return self.submit_task(action, arguments, authorized=authorized)
+
+    def cancel_task_delivery(self):
+        path = self.root / "tasks.sqlite"
+        if path.exists():
+            with closing(sqlite3.connect(path, timeout=10)) as db, db:
+                db.execute("UPDATE latch_task_wire SET state='blocked',lease=NULL,lease_until=0 WHERE state='pending'")
+                db.execute("UPDATE latch_task_jobs SET state='blocked' WHERE state='pending'")
+
     def close(self):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -134,6 +210,7 @@ class Channel:
             db.execute("UPDATE outgoing SET acked=2 WHERE acked=0")
             self._queue(db, "close")
             db.execute("UPDATE state SET desired=2,deadline=?", (int(time.time()) + 60,))
+        self.cancel_task_delivery()
         return True
 
     def stop(self):
@@ -144,6 +221,7 @@ class Channel:
             db.execute("UPDATE outgoing SET acked=2 WHERE acked=0")
             db.execute("UPDATE outgoing SET attempts=12 WHERE control=1")
             db.execute("UPDATE listener SET token=NULL,until=0,error=NULL")
+        self.cancel_task_delivery()
 
     @staticmethod
     def _owns_listener(db, token):
@@ -156,6 +234,7 @@ class Channel:
             row["exhausted"] = db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0 AND attempts>=12").fetchone()[0]
             row["unread"] = db.execute("SELECT COUNT(*) FROM incoming WHERE seen=0").fetchone()[0]
             row["listener_error"] = db.execute("SELECT error FROM listener").fetchone()[0]
+            row["features"] = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
         row["listener_alive"] = int(time.time()) - row["heartbeat"] < 15
         row["state"] = {0: "closed", 1: "open", 2: "closing"}[row.pop("desired")]
         if row["state"] != "closed" and row["deadline"] <= int(time.time()):
@@ -172,7 +251,10 @@ class Channel:
                 envelope = json.loads(row["envelope"])
                 packet = json.loads(open_envelope(envelope, self.peer, self.identity, self.box,
                                                   now=envelope["created"]))
-                result.append({"id": row["id"], "label": packet["label"], "text": packet["body"]})
+                if packet["kind"] == "typed":
+                    result.append({"id": row["id"], "label": packet["label"], "value": packet["body"]})
+                else:
+                    result.append({"id": row["id"], "label": packet["label"], "text": packet["body"]})
                 db.execute("UPDATE incoming SET seen=1 WHERE id=?", (row["id"],))
         return result
 
@@ -194,17 +276,42 @@ class Channel:
             raise ValueError("peer not paired")
         events = self.transport.read_events(self.config["topic"], self.identity.peer_id,
                                             {self.peer["peer_id"]: self.peer})
+        policy, registry = load_policy(self.root)
+        runtime = self.task_runtime() if (self.root / "tasks.sqlite").exists() else None
+        remote_closed = False
         for event_id, envelope in events:
             try:
-                packet = json.loads(open_envelope(envelope, self.peer, self.identity, self.box))
-            except (ValueError, UnicodeError, InvalidTag):
+                packet = _json(open_envelope(envelope, self.peer, self.identity, self.box))
+            except (ValueError, UnicodeError, InvalidTag, RecursionError):
+                continue
+            if isinstance(packet, dict) and packet.get("type") in (
+                    "latch.task.v1", "latch.task.result.v1", "latch.task.receipt.v1"):
+                with closing(self.connect()) as db:
+                    local = db.execute("SELECT desired,deadline,accept_after FROM state").fetchone()
+                    active = (local["desired"] == 1 and local["deadline"] > now
+                              and envelope["created"] >= local["accept_after"])
+                    owned = self._owns_listener(db, token)
+                if active and owned:
+                    runtime = runtime or self.task_runtime()
+                    try:
+                        runtime.accept(event_id, envelope)
+                    except Exception:
+                        # Invalid or unauthorized tasks never reach a handler.
+                        pass
                 continue
             if (not isinstance(packet, dict) or set(packet) != {"v", "session", "kind", "label", "body", "reply"}
                     or packet["v"] != 1 or packet["session"] != self.session
-                    or packet["kind"] not in ("open", "message", "close", "ack")
+                    or packet["kind"] not in ("open", "message", "typed", "close", "ack")
                     or not isinstance(packet["label"], str) or len(packet["label"]) > 80):
                 continue
             kind = packet["kind"]
+            if kind == "typed":
+                try:
+                    registry.validate(packet["body"])
+                    if packet["body"]["type"] not in policy["types"]:
+                        continue
+                except (ValueError, TypeError):
+                    continue
             if kind == "message" and (not isinstance(packet["body"], str)
                                       or not 1 <= len(packet["body"].encode()) <= MAX_TEXT):
                 continue
@@ -213,9 +320,9 @@ class Channel:
                 if not self._owns_listener(db, token):
                     return False
                 local = db.execute("SELECT accept_after,desired FROM state").fetchone()
-                if kind == "message" and local["desired"] != 1:
+                if kind in ("message", "typed") and local["desired"] != 1:
                     continue
-                if kind in ("message", "close") and envelope["created"] < local["accept_after"]:
+                if kind in ("message", "typed", "close") and envelope["created"] < local["accept_after"]:
                     continue
                 event_key = event_id + ":" + envelope["id"]
                 if db.execute("SELECT 1 FROM events WHERE id=?", (event_key,)).fetchone():
@@ -229,6 +336,11 @@ class Channel:
                     if kind != "ack":
                         self._queue(db, "ack", reply=envelope["id"])
                     continue
+                if kind == "typed" and packet["body"]["type"] == "latch.cancel.v1":
+                    if "task.cancel" not in policy["actions"]:
+                        continue
+                    runtime = runtime or self.task_runtime()
+                    runtime.cancel_incoming(envelope["sender"], packet["body"]["body"]["task_id"])
                 if kind == "ack":
                     if not isinstance(packet["reply"], str):
                         continue
@@ -237,16 +349,29 @@ class Channel:
                     self._queue(db, "ack", reply=envelope["id"])
                     if kind == "open":
                         db.execute("UPDATE state SET remote=1")
+                        features = packet["body"]
+                        supported = (["latch.commands.v1"] if isinstance(features, dict)
+                                     and features.get("features") == ["latch.commands.v1"] else [])
+                        db.execute("UPDATE capabilities SET features=?", (json.dumps(supported),))
                     elif kind == "close":
                         db.execute("UPDATE outgoing SET acked=2 WHERE acked=0")
                         db.execute("UPDATE state SET desired=2,deadline=? WHERE desired=1", (now + 60,))
-                    elif kind == "message" and db.execute("SELECT desired FROM state").fetchone()[0] == 1:
+                        remote_closed = True
+                    elif kind in ("message", "typed"):
                         db.execute("INSERT INTO incoming(id,envelope) VALUES(?,?)",
                                    (envelope["id"], canonical(envelope).decode()))
                 # Keep control IDs for replay suppression without storing plaintext.
-                if kind != "message":
+                if kind not in ("message", "typed"):
                     db.execute("INSERT OR IGNORE INTO incoming(id,envelope,seen) VALUES(?,?,1)",
                                (envelope["id"], canonical(envelope).decode()))
+        if remote_closed:
+            self.cancel_task_delivery()
+        if runtime:
+            with closing(self.connect()) as db:
+                active = self._owns_listener(db, token) and db.execute(
+                    "SELECT desired FROM state").fetchone()[0] == 1
+            if active:
+                runtime.dispatch()
         with closing(self.connect()) as db:
             due = db.execute("SELECT * FROM outgoing WHERE acked=0 AND due<=? AND attempts<12 LIMIT 20",
                              (now,)).fetchall()
@@ -398,6 +523,68 @@ def pair(directory, offer, expected):
     _write_config(root / "channel.json", config)
 
 
+def _set_label(root, label):
+    if not isinstance(label, str) or not 1 <= len(label.encode()) <= 80:
+        raise ValueError("invalid label")
+    config = _read(root / "channel.json")
+    config["label"] = label
+    _write_config(root / "channel.json", config)
+    return {"label": label}
+
+
+def execute_command(channel, operation, *, allow_task=False, allow_sensitive=False, parameters=None):
+    """Execute an explicitly submitted local command. Peer text never reaches this function."""
+    op = operation["op"]
+    if op == "macro":
+        policy, registry = load_policy(channel.root)
+        steps = expand_macro(operation["name"], parameters or {}, policy["macros"], registry)
+        if any(s["op"] == "task" for s in steps) and not allow_task:
+            raise PermissionError("macro requires task authorization")
+        if any(s["op"] == "send" and s["value"]["type"] == "latch.secret_ref.v1" for s in steps) and not allow_sensitive:
+            raise PermissionError("macro requires sensitive authorization")
+        if any(s["op"] == "send" and s["value"]["type"] == "latch.cancel.v1" for s in steps) and not allow_task:
+            raise PermissionError("macro requires cancellation authorization")
+        return [execute_command(channel, step, allow_task=allow_task, allow_sensitive=allow_sensitive)
+                for step in steps]
+    if op in ("send", "send_type"):
+        return {"id": channel.send_typed(operation["value"], allow_sensitive=allow_sensitive, allow_cancel=allow_task)}
+    if op == "task":
+        return {"task_id": channel.submit_task(operation["action"], operation["arguments"], authorized=allow_task)}
+    if op in ("open", "server.on"):
+        channel.start()
+        if not channel.status()["listener_alive"]:
+            channel.launch()
+            channel.wait_for_listener()
+        return channel.status()
+    if op == "close":
+        channel.close()
+        if channel.status()["state"] == "closing" and not channel.status()["listener_alive"]:
+            channel.launch()
+        return channel.status()
+    if op == "server.off":
+        channel.stop()
+        return channel.status()
+    if op in ("status", "server.status"):
+        return channel.status()
+    if op == "inbox":
+        return {"messages": channel.inbox()}
+    if op == "label":
+        return _set_label(channel.root, operation["value"])
+    if op == "result":
+        return channel.task_runtime().store.status(operation["id"], channel.identity, channel.box)
+    if op == "ack":
+        with closing(channel.connect()) as db:
+            row = db.execute("SELECT acked,attempts FROM outgoing WHERE id=?", (operation["id"],)).fetchone()
+        if not row:
+            raise ValueError("unknown message")
+        return {"id": operation["id"], "receipt": {0: "pending", 1: "received", 2: "cancelled"}[row["acked"]],
+                "attempts": row["attempts"]}
+    if op == "help":
+        return {"commands": ["/msg", "/context", "/secret", "/type", "/task", "/result", "/ack", "/open", "/close",
+                             "/server on|off|status", "/inbox", "/status", "/label", "/macro", "/help"]}
+    raise ValueError("unsupported command")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Latch collaboration channel")
     parser.add_argument("--state", default=str(Path.home() / ".latch" / "channel"),
@@ -425,6 +612,22 @@ def main():
     sub.add_argument("--seconds", type=int, default=30)
     commands.add_parser("status")
     commands.add_parser("close")
+    sub = commands.add_parser("command", help="Read one slash command from stdin")
+    sub.add_argument("--allow-task", action="store_true", help="Authorize task dispatch")
+    sub.add_argument("--allow-sensitive", action="store_true", help="Authorize sending a secret reference")
+    sub.add_argument("--parameters", type=Path, help="JSON parameters for a local macro")
+    sub = commands.add_parser("policy", help="Manage local type and task grants")
+    policy_commands = sub.add_subparsers(dest="policy_command", required=True)
+    policy_commands.add_parser("list")
+    for name in ("grant", "revoke"):
+        p = policy_commands.add_parser(name)
+        p.add_argument("category", choices=("type", "action"))
+        p.add_argument("name")
+    sub = commands.add_parser("config", help="Inspect or import local command configuration")
+    config_commands = sub.add_subparsers(dest="config_command", required=True)
+    config_commands.add_parser("show")
+    p = config_commands.add_parser("import")
+    p.add_argument("--file", required=True, type=Path)
     server = commands.add_parser("server", help="Control the local communication listener")
     server_commands = server.add_subparsers(dest="server_command", required=True)
     sub = server_commands.add_parser("on")
@@ -446,12 +649,29 @@ def main():
             pair(root, _read(args.offer), args.expected_peer_id)
             result = {"status": "paired"}
         elif args.command == "label":
-            if not 1 <= len(args.label) <= 80:
-                raise ValueError("label must contain 1 to 80 characters")
-            config = _read(root / "channel.json")
-            config["label"] = args.label
-            _write_config(root / "channel.json", config)
-            result = {"label": args.label}
+            result = _set_label(root, args.label)
+        elif args.command in ("policy", "config"):
+            policy, registry = load_policy(root)
+            if args.command == "config" and args.config_command == "import":
+                if args.file.stat().st_size > 32768:
+                    raise ValueError("configuration too large")
+                policy = _read(args.file)
+                validate_policy(policy)
+                _write_config(root / "commands.json", policy)
+            elif args.command == "policy" and args.policy_command != "list":
+                key = "types" if args.category == "type" else "actions"
+                allowed = registry.schemas if key == "types" else LOCAL_ACTIONS
+                if args.name not in allowed:
+                    raise ValueError("unknown permission")
+                values = set(policy[key])
+                if args.policy_command == "grant":
+                    values.add(args.name)
+                else:
+                    values.discard(args.name)
+                policy[key] = sorted(values)
+                validate_policy(policy)
+                _write_config(root / "commands.json", policy)
+            result = policy
         else:
             channel = Channel(root)
             if args.command == "_listen":
@@ -463,6 +683,21 @@ def main():
                     channel.launch()
                     channel.wait_for_listener()
                 result = channel.status()
+            elif args.command == "command":
+                text = sys.stdin.read(8193)
+                if text.endswith("\n"):
+                    text = text[:-1].removesuffix("\r")
+                operation = parse_command(text)
+                params = None
+                if args.parameters:
+                    from .commands import _json
+                    if args.parameters.stat().st_size > 8192:
+                        raise ValueError("parameters too large")
+                    params = _json(args.parameters.read_text(encoding="utf-8"))
+                if params is not None and operation["op"] != "macro":
+                    raise ValueError("parameters require a macro")
+                result = execute_command(channel, operation, allow_task=args.allow_task,
+                                         allow_sensitive=args.allow_sensitive, parameters=params)
             elif args.command == "_stop":
                 channel.stop()
                 result = channel.status()

@@ -6,10 +6,14 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 import pytest
 
 from latch.channel import Channel, offer_data, pair, setup
+from latch.channel import _write_config
+from latch.command_policy import defaults
+from latch.commands import typed
 from latch.ntfy_transport import NtfyTransport
 
 
@@ -110,3 +114,57 @@ def test_real_channel_lifecycle(tmp_path):
         right.close()
         for thread in threads:
             thread.join(timeout=65)
+
+
+@pytest.mark.skipif(os.environ.get("LATCH_TEST_NTFY") != "1", reason="requires isolated ntfy container")
+def test_real_typed_commands_and_scoped_task(tmp_path):
+    a, b, _, _ = paired(tmp_path)
+    extension = {"required": {"diff": "text"}, "optional": {}}
+    for directory in (a, b):
+        config = defaults()
+        if directory == b:
+            config["actions"] = ["review.python", "task.cancel"]
+        config["types"].append("latch.cancel.v1")
+        config["extensions"]["org.example.patch.v1"] = extension
+        config["types"].append("org.example.patch.v1")
+        _write_config(directory / "commands.json", config)
+    transport = lambda: NtfyTransport("http://127.0.0.1:8080", allow_local_http=True)
+    left, right = Channel(a, transport()), Channel(b, transport())
+    left.start(60)
+    right.start(60)
+    threads = [threading.Thread(target=c.run, kwargs={"interval": 1}) for c in (left, right)]
+    for thread in threads:
+        thread.start()
+    try:
+        deadline = time.monotonic() + 35
+        while time.monotonic() < deadline and not all(c.status()["features"] for c in (left, right)):
+            time.sleep(0.25)
+        assert all(c.status()["features"] for c in (left, right))
+        with pytest.raises(PermissionError):
+            left.send_typed(typed("latch.secret_ref.v1", {"reference": "vault-ref:test"}))
+        with pytest.raises(PermissionError):
+            left.submit_task("review.python", {"source": "x = 1"})
+        left.send_typed(typed("latch.context.v1", {"label": "review", "text": "Parser changed"}))
+        left.send_typed({"type": "org.example.patch.v1", "body": {"diff": "change"}})
+        cancelled = str(uuid.uuid4())
+        with pytest.raises(PermissionError):
+            left.request_cancel(cancelled)
+        left.request_cancel(cancelled, authorized=True)
+        task = left.submit_task("review.python", {"source": "def f(x=[]): return x"}, authorized=True)
+        messages, result = [], None
+        while time.monotonic() < deadline:
+            messages.extend(right.inbox())
+            if (a / "tasks.sqlite").exists():
+                result = left.task_runtime().store.status(task, left.identity, left.box)
+            if len(messages) >= 3 and result and result["state"] == "completed":
+                break
+            time.sleep(0.25)
+        assert messages[0]["value"]["type"] == "latch.context.v1"
+        assert messages[1]["value"]["type"] == "org.example.patch.v1"
+        assert messages[2]["value"]["type"] == "latch.cancel.v1"
+        assert result["result"]["result"]["findings"][0]["rule"] == "mutable_default"
+    finally:
+        left.stop()
+        right.stop()
+        for thread in threads:
+            thread.join(timeout=15)

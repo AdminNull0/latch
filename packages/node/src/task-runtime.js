@@ -75,6 +75,8 @@ export class TaskStore {
           next_at INTEGER NOT NULL, lease TEXT, lease_until INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS latch_task_due ON latch_task_wire(origin,topic,state,next_at);
         CREATE TABLE IF NOT EXISTS latch_task_seen (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS latch_task_cancellations (
+          sender TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(sender,id));
         CREATE TABLE IF NOT EXISTS latch_task_local_key (
           singleton INTEGER PRIMARY KEY CHECK(singleton=1), key_tag TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS latch_task_key_history (key_tag TEXT PRIMARY KEY);
@@ -145,7 +147,7 @@ export class TaskStore {
   prune({ retention = 604800 } = {}) {
     if (!Number.isSafeInteger(retention) || retention < 0) throw new Error('invalid retention')
     this.withDb(db => transaction(db, () => {
-      for (const table of ['latch_task_jobs', 'latch_task_runs', 'latch_task_wire', 'latch_task_seen'])
+      for (const table of ['latch_task_jobs', 'latch_task_runs', 'latch_task_wire', 'latch_task_seen', 'latch_task_cancellations'])
         db.prepare('DELETE FROM ' + table + ' WHERE expires<?').run(now() - retention)
     }))
   }
@@ -231,6 +233,23 @@ export class TaskRuntime {
     store.bindLocalKey(box)
   }
   peers() { return this.trustStore ? this.trustStore.snapshot() : this.trusted }
+  /** Apply a verified cancellation request for the sender's own task. */
+  cancelIncoming(peer, taskId) {
+    const desc = this.peers().get(peer)
+    if (!desc || !this.grants.get(peer)?.has('task.cancel') || typeof taskId !== 'string' ||
+      taskId.length !== 36 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(taskId))
+      throw new Error('cancellation denied')
+    return this.store.withDb(db => transaction(db, () => {
+      requireLocalKey(db, this.box, this.store.owner)
+      requireActive(db, peer, desc)
+      if (db.prepare('SELECT 1 FROM latch_task_runs WHERE sender=? AND id=?').get(peer, taskId)) return 'completed'
+      db.prepare('DELETE FROM latch_task_cancellations WHERE expires<=?').run(now())
+      if (db.prepare('SELECT COUNT(*) AS n FROM latch_task_cancellations').get().n >= 100000)
+        throw new Error('cancellation capacity')
+      db.prepare('INSERT OR IGNORE INTO latch_task_cancellations VALUES (?,?,?)').run(peer, taskId, now() + 86400)
+      return 'cancelled'
+    }))
+  }
   async submit(peer, action, args) {
     const target = this.peers().get(peer)
     if (!target) throw new Error('unknown peer')
@@ -254,7 +273,7 @@ export class TaskRuntime {
     const hash = digest(envelope)
     const seen = this.store.withDb(db => db.prepare('SELECT 1 FROM latch_task_seen WHERE id=?').get(event))
     if (seen) return 'seen'
-    let response, task, result, receipt
+    let response, task, result, receipt, cancelled = false
     if (payload.type === 'latch.task.v1') {
       task = await readTask(envelope, desc, this.identity, this.box)
       if (!this.grants.get(peer)?.has(task.action) || !this.handlers.has(task.action)) throw new Error('action denied')
@@ -262,9 +281,12 @@ export class TaskRuntime {
         .get(peer, envelope.id))
       if (run && run.digest !== hash) throw new Error('conflicting task ID')
       if (!run) {
+        cancelled = !!this.store.withDb(db => db.prepare(
+          'SELECT 1 FROM latch_task_cancellations WHERE sender=? AND id=? AND expires>?').get(peer, envelope.id, now()))
         // Handlers are trusted, synchronous, pure functions of the arguments.
         let status = 'completed', value
         try {
+          if (cancelled) throw new TaskFailure('conflict')
           value = this.handlers.get(task.action)(task.arguments)
           if (value && typeof value.then === 'function') throw new Error('async handler not supported')
         } catch (e) {
@@ -295,6 +317,9 @@ export class TaskRuntime {
           outcome = 'duplicate'
         } else {
           if (!response) throw new Error('task state changed')
+          const cancellation = db.prepare(
+            'SELECT 1 FROM latch_task_cancellations WHERE sender=? AND id=? AND expires>?').get(peer, envelope.id, now())
+          if (cancellation && !cancelled) throw new Error('task cancellation changed; retry')
           if (db.prepare('SELECT COUNT(*) AS n FROM latch_task_runs').get().n >= 100000) throw new Error('run capacity')
           this.store.queue(db, this.transport, this.topic, response, 'result', envelope.id, peer, envelope.expires)
           db.prepare('INSERT INTO latch_task_runs VALUES (?,?,?,?,?)')

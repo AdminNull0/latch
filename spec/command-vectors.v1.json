@@ -1,0 +1,9 @@
+[
+  {"valid": true, "value": {"type": "latch.message.v1", "body": {"text": "Hello"}}},
+  {"valid": true, "value": {"type": "latch.context.v1", "body": {"label": "review", "text": "café", "revision": "v2"}}},
+  {"valid": true, "value": {"type": "latch.secret_ref.v1", "body": {"reference": "vault-ref:build-token"}}},
+  {"valid": true, "value": {"type": "latch.progress.v1", "body": {"task_id": "123e4567-e89b-42d3-a456-426614174000", "percent": 100, "summary": "Done"}}},
+  {"valid": false, "value": {"type": "latch.message.v1", "body": {"text": "Hello", "execute": true}}},
+  {"valid": false, "value": {"type": "latch.progress.v1", "body": {"task_id": "123e4567-e89b-42d3-a456-426614174000", "percent": 101, "summary": "Done"}}},
+  {"valid": false, "value": {"type": "unknown.v1", "body": {}}}
+]

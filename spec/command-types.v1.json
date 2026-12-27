@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AdminNull0/latch/blob/main/spec/command-types.v1.json",
+  "title": "Latch built-in command messages v1",
+  "$comment": "Runtime validation additionally enforces UTF-8 byte limits and the encoded envelope size limit. Local extensions register separate schemas.",
+  "type": "object",
+  "required": ["type", "body"],
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "enum": ["latch.message.v1", "latch.context.v1", "latch.secret_ref.v1",
+        "latch.review.v1", "latch.artifact_ref.v1", "latch.progress.v1", "latch.cancel.v1"]
+    },
+    "body": {"type": "object"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"type": {"const": "latch.message.v1"}}},
+      "then": {"properties": {"body": {
+        "type": "object", "required": ["text"], "additionalProperties": false,
+        "properties": {"text": {"$ref": "#/$defs/text"}}
+      }}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "latch.context.v1"}}},
+      "then": {"properties": {"body": {
+        "type": "object", "required": ["label", "text"], "additionalProperties": false,
+        "properties": {"label": {"$ref": "#/$defs/label"}, "text": {"$ref": "#/$defs/text"},
+          "revision": {"$ref": "#/$defs/label"}}
+      }}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "latch.secret_ref.v1"}}},
+      "then": {"properties": {"body": {
+        "type": "object", "required": ["reference"], "additionalProperties": false,
+        "properties": {"reference": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$"},
+          "purpose": {"$ref": "#/$defs/label"}}
+      }}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "latch.review.v1"}}},
+      "then": {"properties": {"body": {
+        "type": "object", "required": ["label", "findings"], "additionalProperties": false,
+        "properties": {"label": {"$ref": "#/$defs/label"},
+          "findings": {"type": "array", "maxItems": 30, "items": {"$ref": "#/$defs/label"}}}
+      }}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "latch.artifact_ref.v1"}}},
+      "then": {"properties": {"body": {
+        "type": "object", "required": ["name", "sha256", "size"], "additionalProperties": false,
+        "properties": {"name": {"$ref": "#/$defs/label"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "size": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}}
+      }}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "latch.progress.v1"}}},
+      "then": {"properties": {"body": {
+        "type": "object", "required": ["task_id", "percent", "summary"], "additionalProperties": false,
+        "properties": {"task_id": {"$ref": "#/$defs/uuid"}, "summary": {"$ref": "#/$defs/label"},
+          "percent": {"type": "integer", "minimum": 0, "maximum": 100}}
+      }}}
+    },
+    {
+      "if": {"properties": {"type": {"const": "latch.cancel.v1"}}},
+      "then": {"properties": {"body": {
+        "type": "object", "required": ["task_id"], "additionalProperties": false,
+        "properties": {"task_id": {"$ref": "#/$defs/uuid"}}
+      }}}
+    }
+  ],
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000},
+    "label": {"type": "string", "minLength": 1, "maxLength": 80},
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+  }
+}

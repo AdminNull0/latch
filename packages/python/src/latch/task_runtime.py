@@ -121,6 +121,8 @@ class TaskStore:
                 CREATE INDEX IF NOT EXISTS latch_task_due ON latch_task_wire(origin,topic,state,next_at);
                 CREATE TABLE IF NOT EXISTS latch_task_seen (
                     id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS latch_task_cancellations (
+                    sender TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(sender,id));
                 CREATE TABLE IF NOT EXISTS latch_task_local_key (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), key_tag TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS latch_task_key_history (key_tag TEXT PRIMARY KEY);
@@ -214,7 +216,8 @@ class TaskStore:
         cutoff = int(time.time()) - retention
         with closing(self.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
-            for table in ("latch_task_jobs", "latch_task_runs", "latch_task_wire", "latch_task_seen"):
+            for table in ("latch_task_jobs", "latch_task_runs", "latch_task_wire", "latch_task_seen",
+                          "latch_task_cancellations"):
                 db.execute(f"DELETE FROM {table} WHERE expires<?", (cutoff,))
             db.commit()
 
@@ -267,6 +270,27 @@ class TaskRuntime:
             db.commit()
         return envelope["id"]
 
+    def cancel_incoming(self, peer, task_id):
+        """Record cancellation for an authenticated peer's own task."""
+        _id(task_id)
+        desc = self.peers().get(peer)
+        if desc is None or "task.cancel" not in self.grants.get(peer, ()):
+            raise PermissionError("cancellation denied")
+        now = int(time.time())
+        with closing(self.store.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            _require_local_key(db, self.box, self.store.owner)
+            require_active(db, peer, desc)
+            if db.execute("SELECT 1 FROM latch_task_runs WHERE sender=? AND id=?", (peer, task_id)).fetchone():
+                db.commit()
+                return "completed"
+            db.execute("DELETE FROM latch_task_cancellations WHERE expires<=?", (now,))
+            if db.execute("SELECT COUNT(*) FROM latch_task_cancellations").fetchone()[0] >= 100000:
+                raise ValueError("cancellation capacity exceeded")
+            db.execute("INSERT OR IGNORE INTO latch_task_cancellations VALUES (?,?,?)", (peer, task_id, now + 86400))
+            db.commit()
+        return "cancelled"
+
     def _accept(self, event_id, envelope):
         peer = envelope["sender"]
         desc = self.peers()[peer]
@@ -302,6 +326,9 @@ class TaskRuntime:
                         raise ValueError("task store capacity exceeded")
                     db.execute("SAVEPOINT application")
                     try:
+                        if db.execute("SELECT 1 FROM latch_task_cancellations WHERE sender=? AND id=? AND expires>?",
+                                      (peer, envelope["id"], int(time.time()))).fetchone():
+                            raise TaskFailure("conflict")
                         db.set_authorizer(TransactionalInbox._application_sql)
                         try:
                             result = self.handlers[action](db, task["arguments"])
@@ -365,6 +392,12 @@ class TaskRuntime:
             db.execute("INSERT INTO latch_task_seen VALUES (?,?)", (event, envelope["expires"]))
             db.commit()
             return outcome
+
+    def accept(self, event_id, envelope):
+        """Verify and process one transport event using the configured local grants."""
+        if not isinstance(event_id, str) or not 1 <= len(event_id) <= 128:
+            raise ValueError("invalid event ID")
+        return self._accept(event_id, envelope)
 
     def dispatch(self, *, limit=20):
         if type(limit) is not int or not 1 <= limit <= 100:

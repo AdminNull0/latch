@@ -91,6 +91,22 @@ def test_denied_and_failed_tasks(tmp_path):
         TaskStore(ra.store.path, b.peer_id)
 
 
+def test_scoped_cancellation_before_and_after_execution(tmp_path):
+    a, b, ka, kb, da, db, ra, rb = setup_pair(tmp_path)
+    task_id = ra.submit(b.peer_id, "counter.add", {"amount": 3})
+    with pytest.raises(PermissionError):
+        rb.cancel_incoming(a.peer_id, task_id)
+    rb.grants[a.peer_id] = frozenset({"counter.add", "task.cancel"})
+    assert rb.cancel_incoming(a.peer_id, task_id) == "cancelled"
+    assert rb.accept("cancelled-request", wire(ra, "request")) == "executed"
+    assert counter(rb) == 0
+    ra.accept("cancelled-result", wire(rb, "result"))
+    assert ra.store.status(task_id, a, ka)["result"]["result"] == {"code": "conflict"}
+    assert rb.cancel_incoming(a.peer_id, task_id) == "completed"
+    with pytest.raises(PermissionError):
+        rb.cancel_incoming(b.peer_id, task_id)
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node")
 def test_persisted_status_cli_in_both_languages(tmp_path):
     a, b, ka, kb, da, db, ra, rb = setup_pair(tmp_path)

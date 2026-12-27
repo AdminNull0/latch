@@ -8,7 +8,8 @@
     ".": "./src/index.js"
   },
   "bin": {
-    "latch-task": "./src/task-cli.js"
+    "latch-task": "./src/task-cli.js",
+    "latch-command": "./src/command-cli.js"
   },
   "files": ["src", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
   "scripts": {

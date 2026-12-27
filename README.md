@@ -7,6 +7,9 @@ See [Durable A2A tasks](docs/durable-tasks.md) for scoped task execution and rec
 See [Release preparation](docs/releases.md) for Docker-built npm and PyPI artifacts.
 Use the [collaboration channel skill](docs/collaboration-channel.md) for paired
 open/close sessions and encrypted context exchange.
+See the [command language proposal](docs/proposals/command-language.md) for
+the design of slash commands, macros and typed messages.
+See [Command language](docs/command-language.md) for the implemented CLI and SDKs.
 
 **Open agent-to-agent P2P communication infrastructure.**
 
