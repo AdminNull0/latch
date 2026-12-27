@@ -6,6 +6,8 @@ import base64
 import hashlib
 import json
 import os
+import re
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,11 +94,19 @@ class Identity:
             "public_key": _b64url_encode(self.public_key_bytes),
             "peer_id": self.peer_id,
         }
-        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        # Create privately before writing any key material, then replace atomically.
+        fd, temp_path = tempfile.mkstemp(dir=path.parent, prefix=".latch-")
         try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, indent=2)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Link atomically without overwriting an existing identity.
+            os.link(temp_path, path)
+        finally:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
 
     def sign(self, message: bytes) -> bytes:
         return self.private_key.sign(message)
@@ -115,6 +125,7 @@ def create_invite(
     ttl_seconds: int = 3600,
     expires: int | None = None,
     tls_cert: str | None = None,
+    subject_peer_id: str | None = None,
 ) -> str:
     if not (1 <= port <= 65535):
         raise ValueError("port out of range")
@@ -123,12 +134,16 @@ def create_invite(
         "expires": int(expires if expires is not None else time.time() + ttl_seconds),
         "peer_id": identity.peer_id,
         "public_key": identity.public_key_b64(),
-        "scopes": list(scopes or ["session.read"]),
+        "scopes": list(["session.read"] if scopes is None else scopes),
     }
     if tls_cert is not None:
         if not isinstance(tls_cert, str) or "BEGIN CERTIFICATE" not in tls_cert:
             raise ValueError("tls_cert must be a PEM certificate")
         payload["tls_cert"] = tls_cert
+    if subject_peer_id is not None:
+        if not isinstance(subject_peer_id, str) or not re.fullmatch(r"[0-9a-f]{64}", subject_peer_id):
+            raise ValueError("invalid_subject")
+        payload["subject_peer_id"] = subject_peer_id
     payload_bytes = _canonical_json(payload)
     signature = identity.sign(payload_bytes)
     return f"{_b64url_encode(payload_bytes)}.{_b64url_encode(signature)}"
@@ -142,16 +157,22 @@ def verify_invite(
 ) -> dict[str, Any]:
     """Verify invite. Checks run in the order frozen in the protocol spec."""
     now_ts = int(time.time() if now is None else now)
+    if not isinstance(token, str) or len(token) > 65536:
+        raise InviteError(Err.MALFORMED_TOKEN)
     parts = token.split(".")
-    if len(parts) != 2:
+    if len(parts) != 2 or not all(re.fullmatch(r"[A-Za-z0-9_-]+", p) for p in parts):
         raise InviteError(Err.MALFORMED_TOKEN)
     try:
         payload_bytes = _b64url_decode(parts[0])
         signature = _b64url_decode(parts[1])
+        if _b64url_encode(payload_bytes) != parts[0] or _b64url_encode(signature) != parts[1]:
+            raise ValueError("noncanonical_token")
         payload = json.loads(payload_bytes.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001
         raise InviteError(Err.MALFORMED_TOKEN) from exc
 
+    if not isinstance(payload, dict):
+        raise InviteError(Err.MALFORMED_TOKEN)
     public_key_b64 = payload.get("public_key")
     peer_id = payload.get("peer_id")
     if not isinstance(public_key_b64, str) or not isinstance(peer_id, str):
@@ -171,21 +192,26 @@ def verify_invite(
         raise InviteError(Err.INVALID_SIGNATURE) from exc
 
     expires = payload.get("expires")
-    if not isinstance(expires, int) or expires <= now_ts:
+    if type(expires) is not int or expires <= now_ts:
         raise InviteError(Err.TOKEN_EXPIRED)
 
     scopes = payload.get("scopes")
-    if not isinstance(scopes, list):
+    if not isinstance(scopes, list) or not all(isinstance(s, str) and s for s in scopes):
         raise InviteError(Err.MALFORMED_TOKEN)
     if required_scope is not None and required_scope not in scopes:
         raise InviteError(Err.scope_not_granted(required_scope))
 
     address = payload.get("address")
-    if not isinstance(address, dict) or "host" not in address or "port" not in address:
+    if (not isinstance(address, dict) or not isinstance(address.get("host"), str)
+            or not address["host"] or type(address.get("port")) is not int
+            or not 1 <= address["port"] <= 65535):
         raise InviteError(Err.MALFORMED_TOKEN)
 
     tls_cert = payload.get("tls_cert")
     if tls_cert is not None and (not isinstance(tls_cert, str) or "BEGIN CERTIFICATE" not in tls_cert):
+        raise InviteError(Err.MALFORMED_TOKEN)
+    subject = payload.get("subject_peer_id")
+    if subject is not None and (not isinstance(subject, str) or not re.fullmatch(r"[0-9a-f]{64}", subject)):
         raise InviteError(Err.MALFORMED_TOKEN)
 
     return payload
