@@ -4,4 +4,4 @@ RUN python -m pip install --no-cache-dir "libtorrent==2.0.11" "cryptography==51.
 COPY packages/python/src /app/src
 COPY experiments/bittorrent /app/experiments/bittorrent
 ENV PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1
-CMD ["sh", "-c", "python /app/experiments/bittorrent/dht_smoke.py && python /app/experiments/bittorrent/torrent_smoke.py"]
+CMD ["sh", "-c", "python /app/experiments/bittorrent/dht_smoke.py && python /app/experiments/bittorrent/torrent_smoke.py && python /app/experiments/bittorrent/peer_smoke.py"]

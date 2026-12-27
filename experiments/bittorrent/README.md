@@ -4,6 +4,14 @@ This isolated prototype explores BEP 44 mutable DHT items and BitTorrent
 payload transfer using Latch secure-mail envelopes. It is an experiment and
 is not connected to the production channel runtime.
 
+## Runnable versions
+
+- [DHT mailbox](dht-mailbox/README.md) exchanges small encrypted messages and signed receipts.
+- [Torrent context](torrent-context/README.md) transfers encrypted files up to 1 MiB using a DHT manifest and a live seed.
+
+Each version has its own private state directory and requires an explicit,
+independently verified peer pairing. These are manual experimental CLIs.
+
 ## Run in Docker Desktop
 
 From the repository root in PowerShell
@@ -12,7 +20,7 @@ From the repository root in PowerShell
 & ./docker/test-bittorrent.ps1
 ```
 
-The script builds a dedicated image and runs both tests with no external
+The script builds a dedicated image and runs the smoke tests with no external
 network, no published ports, a read-only filesystem and a temporary working
 directory. Use `-SkipBuild` to reuse the image.
 
@@ -27,6 +35,8 @@ directory. Use `-SkipBuild` to reuse the image.
   seed through a DHT peer lookup and downloads a 128 KiB context using a real
   torrent. It checks the metadata, ciphertext hash and authenticated decryption.
 - The content key is included only inside the encrypted Latch envelope.
+- A separate process-based test pairs both CLI versions, transfers data, checks
+  signed receipts and verifies duplicate suppression.
 
 The loopback test uses explicit local bootstrap addresses and relaxes DHT
 address restrictions for that private network. Those settings are unsuitable
