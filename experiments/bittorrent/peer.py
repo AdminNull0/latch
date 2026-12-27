@@ -129,12 +129,32 @@ def journal(root):
     return db
 
 
-def make_session(lab_bootstrap=None):
+def public_bootstrap(value):
+    """Parse a numeric public IPv4 endpoint without invoking DNS."""
+    try:
+        host, port_text = value.rsplit(":", 1)
+        address = ipaddress.IPv4Address(host)
+        require(port_text.isascii() and port_text.isdecimal(), "invalid bootstrap port")
+        port = int(port_text)
+        require(address.is_global and not address.is_multicast and not address.is_reserved
+                and 1 <= port <= 65535, "bootstrap must be a public IPv4 address and port")
+        return str(address), port
+    except ValueError:
+        raise ValueError("bootstrap must be a public IPv4 address and port") from None
+
+
+def make_session(lab_bootstrap=None, bootstrap_nodes=()):
+    require(not (lab_bootstrap and bootstrap_nodes), "cannot combine bootstrap modes")
+    endpoints = [public_bootstrap(node) for node in bootstrap_nodes]
+    require(len(endpoints) <= 8, "at most 8 bootstrap endpoints are allowed")
     settings = {"listen_interfaces": "0.0.0.0:0", "enable_dht": True, "enable_upnp": False,
                 "enable_natpmp": False, "enable_lsd": False,
                 "alert_mask": int(lt.alert.category_t.dht_notification
                                   | lt.alert.category_t.dht_operation_notification
                                   | lt.alert.category_t.error_notification)}
+    if endpoints:
+        # Disable hostname bootstrap when explicit numeric endpoints are supplied.
+        settings["dht_bootstrap_nodes"] = ""
     if lab_bootstrap:
         host, port = lab_bootstrap.rsplit(":", 1)
         require(host == "127.0.0.1" and 1 <= int(port) <= 65535, "invalid lab bootstrap")
@@ -143,6 +163,16 @@ def make_session(lab_bootstrap=None):
                          "dht_restrict_search_ips": False, "dht_enforce_node_id": False,
                          "dht_ignore_dark_internet": False})
     ses = lt.session(settings)
+    if endpoints:
+        deadline = time.monotonic() + 45
+        while not ses.listen_port() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        for endpoint in endpoints:
+            ses.add_dht_node(endpoint)
+        while ses.status().dht_nodes == 0 and time.monotonic() < deadline:
+            time.sleep(0.2)
+        require(ses.status().dht_nodes > 0, "public DHT bootstrap timed out")
+        return ses
     if lab_bootstrap:
         port = int(lab_bootstrap.rsplit(":", 1)[1])
         deadline = time.monotonic() + 15
@@ -265,11 +295,19 @@ def download_artifact(ses, manifest, output, lab):
         params.flags |= lt.torrent_flags.upload_mode | lt.torrent_flags.disable_dht
         handle = add_torrent(ses, params, lab)
         try:
-            for endpoint in peers[:8]:
-                handle.connect_peer(endpoint)
             deadline = time.monotonic() + 90
-            while not handle.status().has_metadata and time.monotonic() < deadline:
-                time.sleep(0.2)
+            def wait_for_transfer(predicate):
+                next_connect = 0
+                while time.monotonic() < deadline:
+                    if predicate():
+                        return True
+                    if time.monotonic() >= next_connect:
+                        for endpoint in peers[:8]:
+                            handle.connect_peer(endpoint)
+                        next_connect = time.monotonic() + 5
+                    time.sleep(0.2)
+                return False
+            wait_for_transfer(lambda: handle.status().has_metadata)
             require(handle.status().has_metadata, "torrent metadata unavailable")
             info = handle.torrent_file()
             files = info.files()
@@ -277,8 +315,7 @@ def download_artifact(ses, manifest, output, lab):
                     and files.file_path(0) == "payload.bin" and files.file_size(0) == manifest["size"],
                     "unexpected torrent metadata")
             handle.unset_flags(lt.torrent_flags.upload_mode)
-            while not handle.status().is_seeding and time.monotonic() < deadline:
-                time.sleep(0.2)
+            wait_for_transfer(lambda: handle.status().is_seeding)
             require(handle.status().is_seeding, "torrent download timed out")
             encrypted = (Path(tmp) / "payload.bin").read_bytes()
             require(hashlib.sha256(encrypted).hexdigest() == manifest["sha256"], "ciphertext digest mismatch")
@@ -399,6 +436,8 @@ def check(root, mode, identity, box, peer, ses, lab):
 def main(mode):
     parser = argparse.ArgumentParser(description="Experimental Latch " + mode + " peer")
     parser.add_argument("--state", required=True, type=Path, help="Private state directory")
+    parser.add_argument("--bootstrap", action="append", default=[], metavar="IP:PORT",
+                        help="Public IPv4 DHT bootstrap endpoint; repeat up to 8 times to bypass DNS")
     parser.add_argument("--lab-bootstrap", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("init", "offer", "status", "retry", "check"):
@@ -440,7 +479,7 @@ def main(mode):
                         result = {"outbound": dict(row) if row else None,
                                   "received": db.execute("SELECT COUNT(*) FROM inbox").fetchone()[0]}
                 else:
-                    ses = make_session(args.lab_bootstrap)
+                    ses = make_session(args.lab_bootstrap, args.bootstrap)
                     if args.command == "send":
                         result = send(root, mode, private, identity, peer, args, ses)
                     elif args.command == "retry":

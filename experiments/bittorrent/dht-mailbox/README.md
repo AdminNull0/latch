@@ -42,6 +42,14 @@ the receipt for a duplicate.
 
 Public DHT access requires UDP connectivity and may fail behind NAT or in
 restricted agent environments. No automatic port forwarding is enabled.
+If DNS bootstrap fails, pass a reachable public IPv4 endpoint before the command.
+
+~~~sh
+python experiments/bittorrent/dht-mailbox/run.py --state ~/.latch-bt-dht --bootstrap PUBLIC_IPV4:PORT receive
+~~~
+
+Repeat `--bootstrap` for additional endpoints. This bypasses hostname bootstrap
+only for that invocation. Verify the endpoint independently before using it.
 Publishing and lookup may take up to 90 seconds per operation. This is a
 manual experiment, with no delivery guarantee while peers are offline.
 See [the experiment boundaries](../README.md).

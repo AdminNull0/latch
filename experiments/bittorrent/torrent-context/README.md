@@ -46,4 +46,7 @@ fails, use `retry` and start the seed again if needed.
 Public DHT and peer connections require suitable network access. NAT may
 prevent downloads even when the manifest is available. No automatic port
 forwarding is enabled. The file and its key remain encrypted in transit.
+If DNS bootstrap fails, supply a reachable public IPv4 endpoint before the
+command, for example `--bootstrap PUBLIC_IPV4:PORT receive --output received.txt`.
+Repeat `--bootstrap` for additional endpoints. Verify endpoints independently.
 See [the experiment boundaries](../README.md).

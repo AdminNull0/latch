@@ -12,6 +12,12 @@ is not connected to the production channel runtime.
 Each version has its own private state directory and requires an explicit,
 independently verified peer pairing. These are manual experimental CLIs.
 
+Both CLIs accept repeatable `--bootstrap PUBLIC_IPV4:PORT` before the command.
+This disables hostname bootstrap and adds the specified numeric endpoints.
+Use trusted, currently reachable endpoints; bootstrap nodes are not identity
+authorities. Up to eight endpoints are accepted. Private, loopback, multicast
+and special-use addresses are rejected. The isolated test flag is separate.
+
 ## Run in Docker Desktop
 
 From the repository root in PowerShell

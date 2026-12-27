@@ -7,11 +7,21 @@ import tempfile
 import time
 
 from dht_smoke import bootstrap, session
+from peer import public_bootstrap
 
 HERE = Path(__file__).resolve().parent
 
 
 def main():
+    assert public_bootstrap("185.157.221.247:25401") == ("185.157.221.247", 25401)
+    for invalid in ("localhost:25401", "127.0.0.1:1", "198.18.128.17:25401",
+                    "169.254.1.1:80", "10.0.0.1:80", "224.0.0.1:80",
+                    "185.157.221.247:0", "185.157.221.247:65536"):
+        try:
+            public_bootstrap(invalid)
+        except ValueError:
+            continue
+        raise AssertionError("invalid bootstrap accepted")
     nodes = [session() for _ in range(4)]
     try:
         bootstrap(nodes)

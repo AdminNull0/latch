@@ -26,6 +26,18 @@ def wait_until(predicate, timeout=30):
     raise TimeoutError("torrent transfer timed out")
 
 
+def wait_for_peer(handle, predicate, endpoint, timeout=60):
+    deadline, next_connect = time.monotonic() + timeout, 0
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        if time.monotonic() >= next_connect:
+            handle.connect_peer(endpoint)
+            next_connect = time.monotonic() + 3
+        time.sleep(0.2)
+    raise TimeoutError("torrent peer connection timed out")
+
+
 def validate_manifest(value):
     if (not isinstance(value, dict) or set(value) != {"v", "infohash", "size", "sha256", "key", "nonce"}
             or type(value["v"]) is not int or value["v"] != 1
@@ -103,8 +115,7 @@ def main():
             params.flags &= ~lt.torrent_flags.auto_managed
             params.flags |= lt.torrent_flags.upload_mode
             download = nodes[1].add_torrent(params)
-            download.connect_peer(endpoint)
-            wait_until(lambda: download.status().has_metadata)
+            wait_for_peer(download, lambda: download.status().has_metadata, endpoint)
             received_info = download.torrent_file()
             storage = received_info.files()
             if (str(received_info.info_hashes().v1) != manifest["infohash"]
@@ -112,7 +123,7 @@ def main():
                     or storage.file_size(0) != manifest["size"]):
                 raise ValueError("unexpected torrent metadata")
             download.unset_flags(lt.torrent_flags.upload_mode)
-            wait_until(lambda: download.status().is_seeding)
+            wait_for_peer(download, lambda: download.status().is_seeding, endpoint)
             result = (receive_dir / "payload.bin").read_bytes()
             if hashlib.sha256(result).hexdigest() != manifest["sha256"]:
                 raise ValueError("ciphertext digest mismatch")
