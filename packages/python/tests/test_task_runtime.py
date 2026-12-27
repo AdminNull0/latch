@@ -6,6 +6,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import base64
 
 import pytest
 
@@ -111,6 +112,35 @@ def test_persisted_status_cli_in_both_languages(tmp_path):
                            capture_output=True, text=True, timeout=30)
         assert p.returncode == 0, p.stderr
         assert json.loads(p.stdout)["result"]["result"] == {"value": 2}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node")
+def test_local_result_key_rotation_both_directions(tmp_path):
+    a, b, ka, kb, da, db, ra, rb = setup_pair(tmp_path)
+    tid = ra.submit(b.peer_id, "counter.add", {"amount": 2})
+    rb._accept("request", wire(ra, "request"))
+    ra._accept("result", wire(rb, "result"))
+    new = X25519PrivateKey.generate()
+    ra.store.rotate_local_key(a, ka, new)
+    assert ra.store.status(tid, a, new)["result"]["result"] == {"value": 2}
+    with pytest.raises(PermissionError):
+        ra.store.status(tid, a, ka)
+    with pytest.raises(PermissionError):
+        ra.submit(b.peer_id, "counter.add", {"amount": 1})
+    with pytest.raises(ValueError):
+        ra.store.rotate_local_key(a, new, ka)
+    third = X25519PrivateKey.generate()
+    def encoded(key):
+        raw = key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption())
+        return base64.b64encode(raw).decode()
+    root = pathlib.Path(__file__).resolve().parents[3]
+    p = subprocess.run(["node", str(root / "scripts/node_local_rotate.mjs")],
+                       input=json.dumps({"path": ra.store.path, "owner": a.peer_id,
+                                         "old": encoded(new), "next": encoded(third)}),
+                       capture_output=True, text=True, timeout=30)
+    assert p.returncode == 0, p.stderr
+    assert ra.store.status(tid, a, third)["result"]["result"] == {"value": 2}
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires fork")

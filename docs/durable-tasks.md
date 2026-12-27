@@ -48,14 +48,63 @@ latch-task status --dir /private/agent --store /private/agent/tasks.sqlite --tas
 ```
 
 Node exports `readTaskStatus` and `prepareResultReceipt` for interoperability.
-The durable scheduler currently runs in Python. Node's basic `Agent` does not
-provide a durable scheduler. A Node requester must persist its original task,
-verified result and receipt before publishing the receipt, and replay the same
-receipt when the result is retransmitted.
+Both SDKs provide `TaskStore`, `TaskRuntime` and `TrustStore` and share the
+SQLite schema and wire messages. Node handlers must be synchronous, pure
+functions of their arguments. Node does not expose the SQLite connection to
+handlers. Python handlers may write to application tables in the same
+transaction. Neither runtime guarantees exactly-once external effects.
+
+```javascript
+import { TaskStore, TaskRuntime, TrustStore, NtfyTransport } from '@latch/sdk'
+
+const store = new TaskStore('/private/agent/tasks.sqlite', identity.peerId)
+const trust = new TrustStore(store)
+// An administrator approves the independently verified descriptor once.
+// trust.approve(peerDescriptor, verifiedPeerId)
+const runtime = new TaskRuntime(store, new NtfyTransport('https://ntfy.sh'),
+  topic, identity, boxKey, trust,
+  { [verifiedPeerId]: ['tool.double'] },
+  { 'tool.double': ({ n }) => {
+    if (!Number.isSafeInteger(n) || Math.abs(n) > 1000) throw new Error('invalid input')
+    return { value: n * 2 }
+  } })
+await runtime.tick()
+```
+
+## Peer lifecycle
+
+Create `TrustStore` on the same database as `TaskStore` and pass it as the
+runtime's trusted-peer argument. Use `approve` only after verifying the peer
+ID and descriptor through an independent channel. On first enablement,
+existing pending or exhausted deliveries are blocked because they lack a
+recorded descriptor binding.
+
+Approval returns a descriptor fingerprint. An administrator can rotate an
+X25519 encryption key with a newly signed descriptor for the same peer and
+the expected current fingerprint. Revocation requires that fingerprint and
+permanently disables the peer ID in this store. A replacement Ed25519
+identity has a new peer ID and requires separate approval. Historical
+descriptors cannot be restored through rotation.
+
+Rotation and revocation block pending deliveries and tasks for the peer.
+Resubmit work explicitly after rotation. An already in-flight publication
+cannot be recalled. Static descriptor maps remain supported for development,
+but use the persistent trust store when revocation is required. Protect
+administrative access to the database and verify replacement descriptors
+through a trusted channel.
+
+For the local X25519 key, securely persist the new key first, stop workers and
+drain in-flight messages where possible. Call `store.rotate_local_key(identity,
+old_box, new_box)` in Python or `store.rotateLocalKey(identity, oldBox, newBox)`
+in Node. This atomically re-encrypts stored results and rejects the old key in
+future runtime operations. Previously used keys cannot be restored through this
+operation. Restart with the new key and distribute its signed descriptor for
+explicit peer rotation. Keep protected backups until recovery is verified.
+Messages encrypted to the old key cannot be opened with the new key.
 
 ## Transaction and storage boundaries
 
-Handlers are trusted local functions receiving a SQLite connection and validated
+Python handlers are trusted local functions receiving a SQLite connection and
 task arguments. Their writes to the same database commit with the stored result.
 An interruption before commit rolls back those writes. A repeated request after
 commit does not rerun the handler. Return a JSON value or raise
@@ -63,8 +112,8 @@ commit does not rerun the handler. Return a JSON value or raise
 `TaskFailure("conflict")` for an expected failure. Unexpected exceptions roll
 back and are retried when the request is polled again.
 
-The SQL authorizer blocks transaction control and access to reserved `latch_`
-tables from handlers. Handlers must not perform external side effects or write
+The Python SQL authorizer blocks transaction control and access to reserved
+`latch_` tables from handlers. Handlers must not perform external side effects or write
 through other connections. External effects require their own idempotency
 strategy. A failure after an external effect can cause that effect to repeat.
 
@@ -85,3 +134,15 @@ The test uses a real local ntfy server and a stoppable loopback TCP forwarder.
 It exercises an unavailable connection, a restarted store, duplicate results,
 signed receipts and a source review. The unit tests also terminate a process
 inside a SQLite transaction and verify rollback.
+
+Run five concurrent agents, including Node and Python, with a real outage and
+process restart using
+
+```powershell
+.\docker\test-ntfy.ps1 -Mesh
+.\docker\test-ntfy.ps1 -Soak -SoakSeconds 180
+```
+
+The isolated ntfy server uses higher test-only limits for the shared loopback
+visitor. Production deployments must configure appropriate quotas and monitor
+429 responses. Runtime polling honors a bounded Retry-After delay.

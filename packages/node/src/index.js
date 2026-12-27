@@ -16,3 +16,4 @@ export { prepareTask, readTask, prepareResult, readResult, prepareResultReceipt 
 export { NtfyTransport } from './ntfy.js'
 export { Agent } from './agent.js'
 export { readTaskStatus } from './task-status.js'
+export { TaskStore, TaskRuntime, TaskFailure, TrustStore } from './task-runtime.js'

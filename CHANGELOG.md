@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.4.0
+
+- Add interoperable encrypted A2A tasks, Node and Python CLIs and durable runtimes.
+- Add persistent peer approval, encryption-key rotation and revocation.
+- Add Docker-only multi-agent outage and soak tests.
+
 ### 0.3.0
 
 - Add an optional self-hosted SQLite agent mailbox with recipient access

@@ -1,18 +1,23 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "latch-sdk"
-version = "0.3.0"
+version = "0.4.0"
 description = "Latch — open agent-to-agent P2P communication (Python)"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT OR Apache-2.0" }
-authors = [{ name = "Victor Altamirano" }]
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
+authors = [{ name = "Null" }]
 dependencies = [
   "cryptography>=42",
 ]
+
+[project.urls]
+Homepage = "https://github.com/AdminNull0/latch"
+Repository = "https://github.com/AdminNull0/latch.git"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

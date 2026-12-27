@@ -18,6 +18,7 @@ from .ntfy_worker import TransactionalInbox
 from .secure_mail import (_private_database, canonical, descriptor, open_envelope, seal,
                           verify_descriptor)
 from .tasks import _id, prepare_task, read_task, prepare_result, read_result
+from .trust import TrustStore, require_active
 
 
 class TaskFailure(Exception):
@@ -33,10 +34,37 @@ def _digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
+def _result_key(box_key, owner):
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=bytes.fromhex(owner),
+                info=b"latch-local-task-result-v1").derive(box_key.private_bytes_raw())
+
+
 def _result_cipher(box_key, owner):
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=bytes.fromhex(owner),
-               info=b"latch-local-task-result-v1").derive(box_key.private_bytes_raw())
-    return AESGCM(key)
+    return AESGCM(_result_key(box_key, owner))
+
+
+def _key_tag(box_key, owner):
+    return hashlib.sha256(_result_key(box_key, owner)).hexdigest()
+
+
+def _require_local_key(db, box_key, owner):
+    row = db.execute("SELECT key_tag FROM latch_task_local_key WHERE singleton=1").fetchone()
+    if row is None or row[0] != _key_tag(box_key, owner):
+        raise PermissionError("local result key changed")
+
+
+def _bind_local_key(db, box_key, owner):
+    row = db.execute("SELECT key_tag FROM latch_task_local_key WHERE singleton=1").fetchone()
+    if row is None:
+        # Migrate existing stores only after verifying every persisted result.
+        cipher = _result_cipher(box_key, owner)
+        for item in db.execute("SELECT id,result FROM latch_task_jobs WHERE result IS NOT NULL"):
+            blob = item["result"]
+            cipher.decrypt(blob[:12], blob[12:], item["id"].encode("ascii"))
+        db.execute("INSERT INTO latch_task_local_key VALUES (1,?)", (_key_tag(box_key, owner),))
+    else:
+        _require_local_key(db, box_key, owner)
+    db.execute("INSERT OR IGNORE INTO latch_task_key_history VALUES (?)", (_key_tag(box_key, owner),))
 
 
 def read_task_status(path, task_id, identity, box_key):
@@ -48,6 +76,10 @@ def read_task_status(path, task_id, identity, box_key):
         owner = db.execute("SELECT peer FROM latch_task_owner WHERE singleton=1").fetchone()
         if owner is None or owner["peer"] != identity.peer_id:
             raise ValueError("task store owner mismatch")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='latch_task_local_key'").fetchone():
+            row = db.execute("SELECT key_tag FROM latch_task_local_key WHERE singleton=1").fetchone()
+            if row and row[0] != _key_tag(box_key, identity.peer_id):
+                raise PermissionError("local result key changed")
         row = db.execute("SELECT state,result,expires FROM latch_task_jobs WHERE id=?", (task_id,)).fetchone()
     if row is None:
         return None
@@ -89,6 +121,9 @@ class TaskStore:
                 CREATE INDEX IF NOT EXISTS latch_task_due ON latch_task_wire(origin,topic,state,next_at);
                 CREATE TABLE IF NOT EXISTS latch_task_seen (
                     id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS latch_task_local_key (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), key_tag TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS latch_task_key_history (key_tag TEXT PRIMARY KEY);
             """)
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR IGNORE INTO latch_task_owner VALUES (1,?)", (owner,))
@@ -126,6 +161,42 @@ class TaskStore:
             raise ValueError("task store owner mismatch")
         return read_task_status(self.path, task_id, identity, box_key)
 
+    def bind_local_key(self, box_key):
+        with closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            _bind_local_key(db, box_key, self.owner)
+            db.commit()
+
+    def rotate_local_key(self, identity, old_box, new_box):
+        """Atomically re-encrypt stored results; persist the new key securely first."""
+        if identity.peer_id != self.owner:
+            raise ValueError("task store owner mismatch")
+        old_tag, new_tag = _key_tag(old_box, self.owner), _key_tag(new_box, self.owner)
+        if old_tag == new_tag:
+            raise ValueError("local key did not change")
+        with closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            _require_local_key(db, old_box, self.owner)
+            if db.execute("SELECT 1 FROM latch_task_key_history WHERE key_tag=?", (new_tag,)).fetchone():
+                raise ValueError("local key was already used")
+            old_cipher, new_cipher = _result_cipher(old_box, self.owner), _result_cipher(new_box, self.owner)
+            last = ""
+            while True:
+                rows = db.execute("SELECT id,result FROM latch_task_jobs WHERE result IS NOT NULL AND id>?"
+                                  " ORDER BY id LIMIT 100", (last,)).fetchall()
+                if not rows:
+                    break
+                for row in rows:
+                    blob, aad = row["result"], row["id"].encode("ascii")
+                    plain = old_cipher.decrypt(blob[:12], blob[12:], aad)
+                    nonce = secrets.token_bytes(12)
+                    db.execute("UPDATE latch_task_jobs SET result=? WHERE id=?",
+                               (nonce + new_cipher.encrypt(nonce, plain, aad), row["id"]))
+                last = rows[-1]["id"]
+            db.execute("UPDATE latch_task_local_key SET key_tag=? WHERE singleton=1", (new_tag,))
+            db.execute("INSERT INTO latch_task_key_history VALUES (?)", (new_tag,))
+            db.commit()
+
     def resume(self, envelope_id):
         with closing(self.connect()) as db:
             return db.execute("UPDATE latch_task_wire SET state='pending',attempts=0,next_at=?,"
@@ -160,23 +231,33 @@ class TaskRuntime:
         if type(retry_seconds) is not int or not 1 <= retry_seconds <= 300:
             raise ValueError("invalid retry interval")
         transport._url(topic)
-        for peer, desc in trusted.items():
+        self.trust_store = trusted if isinstance(trusted, TrustStore) else None
+        if self.trust_store and Path(self.trust_store.store.path).resolve() != Path(store.path).resolve():
+            raise ValueError("trust store must share the task database")
+        peers = self.trust_store.snapshot() if self.trust_store else trusted
+        for peer, desc in peers.items():
             verify_descriptor(desc, peer)
         self.store, self.transport, self.topic = store, transport, topic
         self.identity, self.box = identity, box_key
+        store.bind_local_key(box_key)
         self.own = descriptor(identity, box_key)
-        self.trusted = dict(trusted)
+        self.trusted = dict(peers)
         self.grants = {peer: frozenset(actions) for peer, actions in grants.items()}
         self.handlers = dict(handlers)
         self.max_attempts, self.retry_seconds = max_attempts, retry_seconds
 
+    def peers(self):
+        return self.trust_store.snapshot() if self.trust_store else self.trusted
+
     def submit(self, peer, action, arguments):
-        target = self.trusted.get(peer)
+        target = self.peers().get(peer)
         if target is None:
             raise PermissionError("unknown peer")
         envelope = prepare_task(self.identity, target, peer, action, arguments)
         with closing(self.store.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            _require_local_key(db, self.box, self.store.owner)
+            require_active(db, peer, target)
             if db.execute("SELECT COUNT(*) FROM latch_task_jobs").fetchone()[0] >= 100000:
                 raise ValueError("task store capacity exceeded")
             db.execute("INSERT INTO latch_task_jobs(id,peer,request,state,expires) VALUES (?,?,?,'pending',?)",
@@ -188,7 +269,7 @@ class TaskRuntime:
 
     def _accept(self, event_id, envelope):
         peer = envelope["sender"]
-        desc = self.trusted[peer]
+        desc = self.peers()[peer]
         plaintext = open_envelope(envelope, desc, self.identity, self.box)
         payload = json.loads(plaintext)
         if not isinstance(payload, dict):
@@ -196,6 +277,8 @@ class TaskRuntime:
         event = _digest([self.transport.origin, self.topic, event_id, envelope])
         with closing(self.store.connect()) as db:
             db.execute("BEGIN IMMEDIATE")
+            _require_local_key(db, self.box, self.store.owner)
+            require_active(db, peer, desc)
             db.execute("DELETE FROM latch_task_seen WHERE expires<=?", (int(time.time()),))
             if db.execute("SELECT 1 FROM latch_task_seen WHERE id=?", (event,)).fetchone():
                 db.commit()
@@ -242,6 +325,8 @@ class TaskRuntime:
                 job = db.execute("SELECT * FROM latch_task_jobs WHERE id=? AND peer=?", (task_id, peer)).fetchone()
                 if job is None:
                     raise PermissionError("unknown task")
+                if job["state"] == "blocked":
+                    raise PermissionError("task blocked")
                 result = read_result(envelope, desc, self.identity, self.box, json.loads(job["request"]))
                 digest = _digest(envelope)
                 if job["result_id"]:
@@ -289,6 +374,7 @@ class TaskRuntime:
             now, token = int(time.time()), secrets.token_hex(16)
             with closing(self.store.connect()) as db:
                 db.execute("BEGIN IMMEDIATE")
+                _require_local_key(db, self.box, self.store.owner)
                 db.execute("UPDATE latch_task_wire SET state='expired',lease=NULL WHERE origin=? AND topic=?"
                            " AND state IN ('pending','exhausted') AND expires<=?",
                            (self.transport.origin, self.topic, now))
@@ -301,6 +387,13 @@ class TaskRuntime:
                 if row is None:
                     db.commit()
                     break
+                try:
+                    require_active(db, row["peer"])
+                except PermissionError:
+                    db.execute("UPDATE latch_task_wire SET state='blocked',lease=NULL,lease_until=0 WHERE id=?",
+                               (row["id"],))
+                    db.commit()
+                    continue
                 db.execute("UPDATE latch_task_wire SET attempts=attempts+1,lease=?,lease_until=? WHERE id=?",
                            (token, now + 30, row["id"]))
                 db.commit()
@@ -339,7 +432,7 @@ class TaskRuntime:
 
     def tick(self):
         stats = {"executed": 0, "duplicate": 0, "result": 0, "receipt": 0, "seen": 0, "rejected": 0}
-        for event_id, envelope in self.transport.read_events(self.topic, self.identity.peer_id, self.trusted):
+        for event_id, envelope in self.transport.read_events(self.topic, self.identity.peer_id, self.peers()):
             try:
                 outcome = self._accept(event_id, envelope)
                 stats[outcome] += 1
@@ -353,9 +446,16 @@ class TaskRuntime:
         if not isinstance(interval, (int, float)) or not 0.1 <= interval <= 300:
             raise ValueError("invalid polling interval")
         while not stop_event.is_set():
+            delay = interval
             try:
                 self.last_stats = self.tick()
                 self.last_error = None
             except (OSError, ValueError, sqlite3.Error) as exc:
                 self.last_error = type(exc).__name__
-            stop_event.wait(interval)
+                if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+                    try:
+                        retry = int(exc.headers.get("Retry-After", "30"))
+                    except (TypeError, ValueError):
+                        retry = 30
+                    delay = max(delay, min(300, max(1, retry)))
+            stop_event.wait(delay)
