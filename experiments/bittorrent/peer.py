@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from latch.identity import Identity
 from latch.secure_mail import canonical, descriptor, open_envelope, seal, verify_descriptor, _private_database
-from dht_smoke import dht_keypair, verified_value
+from dht_smoke import EmptyMutableItem, dht_keypair, verified_value
 
 DOMAIN = b"latch-bittorrent-offer-v1\n"
 AAD = b"latch-torrent-experiment-v1"
@@ -201,6 +201,15 @@ def wait_alert(ses, kind, predicate=lambda a: True, seconds=90):
     raise TimeoutError("DHT operation timed out")
 
 
+def iter_alerts(ses, kind, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        for alert in ses.pop_alerts():
+            if isinstance(alert, kind):
+                yield alert
+        time.sleep(0.1)
+
+
 def put(ses, private, offer, field, salt, envelope):
     wire = canonical(envelope).decode("ascii")
     require(len(lt.bencode(wire)) <= 1000, "DHT envelope exceeds 1000 bytes")
@@ -217,12 +226,12 @@ def get(ses, public, salt, lab=False):
     end = time.monotonic() + 90
     while time.monotonic() < end:
         ses.dht_get_mutable_item(public, salt)
-        try:
-            alert = wait_alert(ses, lt.dht_mutable_item_alert, seconds=15)
-            value = verified_value(alert, public, salt)
+        for alert in iter_alerts(ses, lt.dht_mutable_item_alert, min(15, end - time.monotonic())):
+            try:
+                value = verified_value(alert, public, salt)
+            except EmptyMutableItem:
+                continue
             return json.loads(value), alert.seq
-        except TimeoutError:
-            time.sleep(2)
     raise TimeoutError("DHT item unavailable")
 
 
@@ -496,7 +505,8 @@ def main(mode):
                     else:
                         raise ValueError("unknown command")
         print(json.dumps(result, ensure_ascii=True), flush=True)
-    except (OSError, ValueError, TimeoutError, sqlite3.Error, KeyError, TypeError, InvalidSignature, InvalidTag) as exc:
+    except (OSError, ValueError, RuntimeError, TimeoutError, sqlite3.Error, KeyError, TypeError,
+            InvalidSignature, InvalidTag) as exc:
         detail = "cryptographic verification failed" if isinstance(exc, (InvalidSignature, InvalidTag)) else str(exc)
         print(json.dumps({"error": type(exc).__name__, "detail": detail}), file=sys.stderr)
         raise SystemExit(1) from None

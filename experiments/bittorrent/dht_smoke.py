@@ -66,8 +66,22 @@ def wait_for(sessions, predicate, timeout=30):
     raise TimeoutError("DHT operation timed out")
 
 
+class EmptyMutableItem(Exception):
+    """A DHT reply contains no mutable value yet."""
+
+
 def verified_value(alert, public, salt, last_sequence=0):
-    item = alert.item
+    try:
+        item = alert.item
+    except RuntimeError as exc:
+        # The Python binding throws when converting libtorrent's undefined entry.
+        if "invalid type requested from entry" in str(exc):
+            raise EmptyMutableItem() from None
+        raise
+    if item is None or item == {}:
+        raise EmptyMutableItem()
+    if not isinstance(item, dict):
+        raise ValueError("invalid DHT item")
     if item["key"] != public or item["salt"] != salt:
         raise ValueError("unexpected DHT key or salt")
     if item["seq"] <= last_sequence:
