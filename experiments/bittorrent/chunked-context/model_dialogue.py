@@ -45,6 +45,34 @@ def control(root, session):
     return root / f"dialogue-{session}"
 
 
+def restore_history(directory, role):
+    require(directory.is_dir() and not directory.is_symlink(), "invalid resume state")
+    with closing(sqlite3.connect((directory / "journal.sqlite").as_uri() + "?mode=ro", uri=True)) as checkpoint:
+        rows = checkpoint.execute("SELECT turn,direction,id,state FROM messages ORDER BY turn").fetchall()
+    expected = (("out", "delivered"), ("in", "received")) if role == "initiator" else (
+        ("in", "received"), ("out", "delivered"))
+    require(len(rows) == 2 and all(row[0] == i + 1 and (row[1], row[3]) == expected[i]
+                                    for i, row in enumerate(rows)), "invalid checkpoint")
+    require(not (directory / "reply-3.json").exists() and not (directory / "request-4.json").exists(),
+            "checkpoint already advanced")
+    request = directory / ("request-3.json" if role == "initiator" else "request-2.json")
+    require(request.is_file() and not request.is_symlink(), "invalid checkpoint request")
+    context = json.loads(request.read_text(encoding="utf-8"))
+    require(context["task"] == TASK and context["turn"] == (3 if role == "initiator" else 2),
+            "invalid checkpoint request")
+    history = context["history"]
+    require(isinstance(history, list) and len(history) == (2 if role == "initiator" else 1),
+            "invalid checkpoint history")
+    if role == "responder":
+        reply = directory / "reply-2.json"
+        require(reply.is_file() and not reply.is_symlink(), "missing saved decision")
+        history.append({"turn": 2, "id": rows[1][2], "text": json.loads(reply.read_text(encoding="utf-8"))["text"]})
+    for index, row in enumerate(rows):
+        require(history[index]["turn"] == row[0] and history[index]["id"] == row[2], "invalid checkpoint history")
+        validate_text(history[index]["text"])
+    return history
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
@@ -55,7 +83,7 @@ def main():
     run.add_argument("--bootstrap", action="append", default=[])
     run.add_argument("--timeout", type=int, default=3600)
     run.add_argument("--resume-at-turn-3", action="store_true",
-                     help="Resume only a verified initiator checkpoint awaiting its third decision")
+                     help="Resume a verified checkpoint before turn 3 for either role")
     run.add_argument("--model-command-json", help="Trusted argv array; reads context JSON on stdin, writes one reply on stdout")
     run.add_argument("--lab-bootstrap", help=argparse.SUPPRESS)
     for operation in ("read", "reply"):
@@ -82,28 +110,13 @@ def main():
         require(isinstance(command, list) and command and all(isinstance(x, str) and x for x in command),
                 "invalid model command")
     private, identity, box, offer, peer = load(root, "chunks")
-    history = []
-    if args.resume_at_turn_3:
-        require(args.role == "initiator" and directory.is_dir() and not directory.is_symlink(),
-                "invalid resume state")
-        request = directory / "request-3.json"
-        require(request.is_file() and not request.is_symlink() and not (directory / "reply-3.json").exists(),
-                "not waiting for turn 3")
-        context = json.loads(request.read_text(encoding="utf-8"))
-        history = context["history"]
-        require(context["task"] == TASK and context["turn"] == 3 and isinstance(history, list)
-                and len(history) == 2, "invalid checkpoint")
-        with closing(sqlite3.connect(f"file:{directory / 'journal.sqlite'}?mode=ro", uri=True)) as checkpoint:
-            rows = checkpoint.execute("SELECT turn,direction,id,state FROM messages ORDER BY turn").fetchall()
-        require(len(rows) == 2 and rows[0][0:2] == (1, "out") and rows[0][3] == "delivered"
-                and rows[1][0:2] == (2, "in") and rows[1][3] == "received", "invalid checkpoint")
-        for index, row in enumerate(rows):
-            require(history[index]["turn"] == row[0] and history[index]["id"] == row[2], "invalid checkpoint")
-            validate_text(history[index]["text"])
     lock = root / "dialogue-active.lock"
     write_new(lock, canonical({"session": str(args.session)}))
     try:
-        if not args.resume_at_turn_3:
+        if args.resume_at_turn_3:
+            history = restore_history(directory, args.role)
+        else:
+            history = []
             directory.mkdir(mode=0o700)
     except BaseException:
         lock.unlink()
@@ -153,7 +166,9 @@ def main():
             result = subprocess.run(command, input=canonical(context), stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, timeout=min(120, remaining), check=True)
             require(len(result.stdout) <= MAX_TEXT_BYTES + 1, "model output too large")
-            return validate_text(result.stdout.decode("utf-8").rstrip("\r\n"))
+            text = validate_text(result.stdout.decode("utf-8").rstrip("\r\n"))
+            write_new(directory / f"reply-{turn}.json", canonical({"text": text}))
+            return text
         reply = directory / f"reply-{turn}.json"
         while not reply.exists():
             pause()

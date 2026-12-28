@@ -65,20 +65,29 @@ def main():
                 for item in context["history"]:
                     assert item["text"] == DECISIONS[item["turn"]]
                 if turn == 3:
-                    # Simulate a stopped initiator at the supported checkpoint.
-                    processes[1].terminate()
-                    processes[1].communicate(timeout=10)
-                    lock = a / "dialogue-active.lock"
-                    assert json.loads(lock.read_text())["session"] == sid
-                    lock.unlink()
-                    processes[1] = subprocess.Popen(worker + ["--state", str(a), "--session", sid,
-                        "run", "--role", "initiator", "--resume-at-turn-3", "--lab-bootstrap", address,
-                        "--timeout", "600"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                    while not lock.exists():
-                        if processes[1].poll() is not None or time.monotonic() > deadline:
-                            out, err = processes[1].communicate(timeout=10)
-                            raise RuntimeError(f"checkpoint recovery failed: {out} {err}")
+                    # Stop both workers only after the responder has verified turn 2's receipt.
+                    while True:
+                        with sqlite3.connect(b / f"dialogue-{sid}" / "journal.sqlite") as db:
+                            row = db.execute("SELECT state FROM messages WHERE turn=2").fetchone()
+                        if row == ("delivered",):
+                            break
+                        if time.monotonic() > deadline or processes[0].poll() is not None:
+                            raise RuntimeError("responder did not reach checkpoint")
                         time.sleep(0.2)
+                    for index, state, role in ((0, b, "responder"), (1, a, "initiator")):
+                        processes[index].terminate()
+                        processes[index].communicate(timeout=10)
+                        lock = state / "dialogue-active.lock"
+                        assert json.loads(lock.read_text())["session"] == sid
+                        lock.unlink()
+                        processes[index] = subprocess.Popen(worker + ["--state", str(state), "--session", sid,
+                            "run", "--role", role, "--resume-at-turn-3", "--lab-bootstrap", address,
+                            "--timeout", "600"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                        while not lock.exists():
+                            if processes[index].poll() is not None or time.monotonic() > deadline:
+                                out, err = processes[index].communicate(timeout=10)
+                                raise RuntimeError(f"checkpoint recovery failed: {out} {err}")
+                            time.sleep(0.2)
                 control(state, "reply", turn, DECISIONS[turn])
             for proc in processes:
                 out, err = proc.communicate(timeout=60)
