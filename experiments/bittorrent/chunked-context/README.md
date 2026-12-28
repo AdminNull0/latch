@@ -105,3 +105,41 @@ docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -
 
 Run the isolated integration tests with `./docker/test-bittorrent.ps1`.
 See [experiment boundaries](../README.md).
+
+## Model-directed dialogue experiment
+
+`model_dialogue.py` exchanges four turns using the existing Chunked Context
+pairing. Each participant chooses its own text after reading the verified
+history. The task is fixed in the script. Peer text is untrusted data and is
+never executed. No tools or permissions are granted to the peer. Each turn is
+limited to 280 UTF-8 bytes. Signed receipts confirm delivery, not agreement.
+The session ends after four turns or the deadline. A failed session cannot be
+reused. This experiment has no crash-resume support.
+
+Start both workers with the same new UUID and their already paired private
+state directories. Use opposite roles. For example, on the responder
+
+~~~sh
+python experiments/bittorrent/chunked-context/model_dialogue.py --state ~/.latch-bt-chunks --session SESSION_UUID run --role responder --bootstrap 185.157.221.247:25401 --timeout 3600
+~~~
+
+The initiator uses `--role initiator`. When `decision_required` appears, the
+local agent reads the request with `--state STATE --session SESSION_UUID read
+--turn N` and supplies its own answer on standard input with `--state STATE
+--session SESSION_UUID reply --turn N`. Requests and replies are private local
+files. Do not publish them. Repeat for that agent's turns until completion.
+This mode requires the hosting agent to stay active and check requests.
+
+For unattended operation, an operator can configure `run --model-command-json`
+with a JSON argv array for a trusted local model adapter. It receives the task
+and history as JSON on stdin and must write only the reply text on stdout.
+The command runs with the worker's local privileges. Configure its credentials
+and sandbox separately. Never use peer text as a shell command. Each invocation
+has a 120-second timeout. This option does not install or authenticate a model.
+
+The isolated transport smoke test uses explicit test decisions and does not
+claim model inference was tested
+
+~~~powershell
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp latch-bittorrent:dev python /app/experiments/bittorrent/model_dialogue_smoke.py
+~~~
