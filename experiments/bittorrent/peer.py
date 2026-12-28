@@ -161,7 +161,8 @@ def make_session(lab_bootstrap=None, bootstrap_nodes=()):
         settings.update({"listen_interfaces": "127.0.0.1:0", "outgoing_interfaces": "127.0.0.1",
                          "dht_bootstrap_nodes": "", "dht_restrict_routing_ips": False,
                          "dht_restrict_search_ips": False, "dht_enforce_node_id": False,
-                         "dht_ignore_dark_internet": False})
+                         "dht_ignore_dark_internet": False, "dht_block_ratelimit": 1000,
+                         "dht_upload_rate_limit": 1000000})
     ses = lt.session(settings)
     if endpoints:
         deadline = time.monotonic() + 45

@@ -8,6 +8,7 @@ is not connected to the production channel runtime.
 
 - [DHT mailbox](dht-mailbox/README.md) exchanges small encrypted messages and signed receipts.
 - [Torrent context](torrent-context/README.md) transfers encrypted files up to 1 MiB using a DHT manifest and a live seed.
+- [Chunked context](chunked-context/README.md) transfers encrypted files up to 64 KiB through immutable DHT items without a torrent seed.
 
 Each version has its own private state directory and requires an explicit,
 independently verified peer pairing. These are manual experimental CLIs.
