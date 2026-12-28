@@ -51,8 +51,23 @@ The isolated Docker test transfers 16 KiB and verifies a signed receipt.
 A public-network trial published a 2 KiB bundle and its manifest, but the
 recipient could not retrieve the mutable manifest within the lookup timeout.
 Public delivery remains unverified. A successful publish alone is not delivery.
-`retry` republishes the entire bundle, which can be slow and generate substantial
-DHT traffic. Avoid repeated retries against the public network.
+`retry` skips chunks acknowledged within the last 15 minutes using a local
+checkpoint. Acknowledgements do not guarantee that nodes still hold the data.
+Older chunks are republished. Avoid repeated retries against the public network.
+
+## Isolated benchmark and recovery test
+
+After building the Docker image with `./docker/test-bittorrent.ps1`, run
+
+~~~powershell
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp latch-bittorrent:dev python /app/experiments/bittorrent/chunked_benchmark.py
+~~~
+
+The benchmark measures 1, 16 and 64 KiB transfers, interrupts a sender after
+checkpointing, retries, removes two of four DHT nodes, and checks a missing
+chunk. It uses loopback nodes with relaxed lab rate limits and no public pacing.
+Times are not predictions of public-network throughput or availability.
+See [the recorded results](BENCHMARK.md) for one run and its limitations.
 
 Run the isolated integration tests with `./docker/test-bittorrent.ps1`.
 See [experiment boundaries](../README.md).

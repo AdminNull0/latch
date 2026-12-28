@@ -15,7 +15,7 @@ import uuid
 import libtorrent as lt
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from peer import (ACK_SALT, MAIL_SALT, check, initialize, iter_alerts, journal, load,
+from peer import (ACK_SALT, MAIL_SALT, atomic_json, check, initialize, iter_alerts, journal, load,
                   make_session, put, read, require, validate_offer, write_new)
 from latch.secure_mail import canonical, open_envelope, seal
 
@@ -65,8 +65,13 @@ def validate_manifest(m):
     return key, nonce
 
 
-def publish_items(ses, items, lab=False):
-    entries = list(items.items())
+def publish_items(ses, items, lab=False, checkpoint=None):
+    saved = read(checkpoint) if checkpoint and checkpoint.exists() else {}
+    require(isinstance(saved, dict), "invalid publication checkpoint")
+    now = time.time()
+    saved = {key: stamp for key, stamp in saved.items() if key in items and type(stamp) in (int, float)
+             and 0 <= now - stamp < 900}
+    entries = [(key, value) for key, value in items.items() if key not in saved]
     for start in range(0, len(entries), WRITE_WINDOW):
         pending = dict(entries[start:start + WRITE_WINDOW])
         for attempt in range(3):
@@ -80,26 +85,29 @@ def publish_items(ses, items, lab=False):
                 if target in pending:
                     if alert.num_success > 0:
                         del pending[target]
+                        saved[target] = time.time()
+                        if checkpoint:
+                            atomic_json(checkpoint, saved)
                     break
             if pending:
                 time.sleep(0.1 if lab else 5 * (attempt + 1))
-        require(not pending, "DHT chunk publication incomplete; run retry")
+        require(not pending, f"DHT chunk publication incomplete ({len(saved)}/{len(items)}); run retry")
         # Bound traffic to public nodes. The private lab uses an isolated DHT.
         if not lab:
             time.sleep(2.5)
 
 
-def fetch_items(ses, targets):
+def fetch_items(ses, targets, *, timeout=20, attempts=3):
     result = {}
     unique = list(dict.fromkeys(targets))
     for start in range(0, len(unique), READ_WINDOW):
         pending = set(unique[start:start + READ_WINDOW])
-        for _ in range(3):
+        for _ in range(attempts):
             if not pending:
                 break
             for target in pending:
                 ses.dht_get_immutable_item(lt.sha1_hash(bytes.fromhex(target)))
-            for alert in iter_alerts(ses, lt.dht_immutable_item_alert, 20):
+            for alert in iter_alerts(ses, lt.dht_immutable_item_alert, timeout):
                 target = str(alert.target)
                 if target not in pending:
                     continue
@@ -182,7 +190,7 @@ def publish(root, private, offer, ses, lab=False):
         directory = root / "chunks" / str(uuid.UUID(row["artifact"]))
         items = read(directory / "items.json")
         envelope = json.loads(row["envelope"])
-    publish_items(ses, items, lab)
+    publish_items(ses, items, lab, directory / "published.json")
     copies = put(ses, private, offer, "mailbox", MAIL_SALT, envelope)
     return {"status": "published", "id": envelope["id"], "items": len(items), "dht_store_acks": copies}
 
