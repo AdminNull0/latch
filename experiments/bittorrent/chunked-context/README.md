@@ -79,8 +79,9 @@ See [the recorded results](BENCHMARK.md) for one run and its limitations.
 
 ## Two-round automated test
 
-`conversation.py` runs a fixed ping/pong exchange over the paired Chunked
-Context state. It sends exactly two messages per peer, verifies receipts and
+`conversation.py` runs a fixed ping/pong exchange using the paired Chunked
+Context identity. Small messages are encrypted inline in session-specific DHT
+slots, without immutable chunks. It sends exactly two messages per peer, verifies receipts and
 exits on completion or timeout. It does not execute instructions from messages
 or wake an AI model. Both peers must run the same session UUID, with one using
 `initiator` and the other `responder`. Use a state with no pending messages and
@@ -91,7 +92,7 @@ python experiments/bittorrent/chunked-context/conversation.py --state ~/.latch-b
 ~~~
 
 The initiator uses the same command with `--role initiator`. Both sides retain a
-local progress record. A crash can leave `conversation-active.lock`; inspect
+local progress record and a separate encrypted-envelope journal. A crash can leave `conversation-active.lock`; inspect
 the process and pending delivery before removing a stale lock. A session UUID
 cannot be reused. The timeout is in seconds. On systems without `SIGALRM`, the
 deadline is checked between operations.

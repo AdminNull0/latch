@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sqlite3
 import sys
 import tempfile
 import uuid
@@ -49,8 +50,10 @@ def main():
                     assert events[-1]["phase"] == "completed"
                     assert len([e for e in events if e["phase"] == "delivered"]) == 2
                     assert len([e for e in events if e["phase"] == "received"]) == 2
-                assert run(a, "status")["received"] == 2
-                assert run(b, "status")["received"] == 2
+                for state in (a, b):
+                    with sqlite3.connect(state / f"conversation-{session_id}.sqlite") as db:
+                        assert db.execute("SELECT COUNT(*) FROM messages WHERE direction='in'").fetchone()[0] == 2
+                        assert db.execute("SELECT COUNT(*) FROM messages WHERE state='delivered'").fetchone()[0] == 2
                 print(json.dumps({"result": "PASS", "rounds": 2, "messages": 4,
                                   "signed_receipts": 4, "automatic_shutdown": True}))
             finally:
