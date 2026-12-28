@@ -1,0 +1,1 @@
+{"result": "PASS", "bytes": 1048576, "parts": 16, "dht_storage_items_per_node": 700, "seconds": 433.923, "sha256": "e054dcc78f3ba5eaf9c165f4e0dc728c544b30e27dae72c0777ed388aa410860", "resumed": false, "sender_republications": 3, "worker_restarts": {"receiver": 0, "sender": 1}, "sender_peak_rss_kib": 51148}
