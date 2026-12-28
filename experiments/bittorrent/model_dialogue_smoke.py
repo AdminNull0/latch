@@ -1,6 +1,7 @@
 """Verify dialogue transport with operator-supplied test decisions in a private DHT."""
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -52,13 +53,32 @@ def main():
                 state = a if turn % 2 else b
                 request = state / f"dialogue-{sid}" / f"request-{turn}.json"
                 while not request.exists():
-                    if time.monotonic() > deadline or any(p.poll() is not None for p in processes):
-                        raise RuntimeError("dialogue stopped before decision")
+                    if time.monotonic() > deadline:
+                        raise RuntimeError(f"dialogue timed out before turn {turn}")
+                    for proc in processes:
+                        if proc.poll() is not None:
+                            out, err = proc.communicate()
+                            raise RuntimeError(f"dialogue stopped before turn {turn}: {out} {err}")
                     time.sleep(0.2)
                 context = json.loads(control(state, "read", turn))
                 assert len(context["history"]) == turn - 1
                 for item in context["history"]:
                     assert item["text"] == DECISIONS[item["turn"]]
+                if turn == 3:
+                    # Simulate a stopped initiator at the supported checkpoint.
+                    processes[1].terminate()
+                    processes[1].communicate(timeout=10)
+                    lock = a / "dialogue-active.lock"
+                    assert json.loads(lock.read_text())["session"] == sid
+                    lock.unlink()
+                    processes[1] = subprocess.Popen(worker + ["--state", str(a), "--session", sid,
+                        "run", "--role", "initiator", "--resume-at-turn-3", "--lab-bootstrap", address,
+                        "--timeout", "600"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    while not lock.exists():
+                        if processes[1].poll() is not None or time.monotonic() > deadline:
+                            out, err = processes[1].communicate(timeout=10)
+                            raise RuntimeError(f"checkpoint recovery failed: {out} {err}")
+                        time.sleep(0.2)
                 control(state, "reply", turn, DECISIONS[turn])
             for proc in processes:
                 out, err = proc.communicate(timeout=60)
@@ -66,9 +86,11 @@ def main():
                     raise RuntimeError(out + err)
                 events = [json.loads(line) for line in out.splitlines()]
                 assert events[-1]["phase"] == "completed"
-                assert sum(e["phase"] == "delivered" for e in events) == 2
-                assert sum(e["phase"] == "received" for e in events) == 2
-            print(json.dumps({"result": "PASS", "turns": 4, "signed_receipts": 4,
+            for state in (a, b):
+                with sqlite3.connect(state / f"dialogue-{sid}" / "journal.sqlite") as db:
+                    assert db.execute("SELECT COUNT(*) FROM messages WHERE direction='out' AND state='delivered'").fetchone()[0] == 2
+                    assert db.execute("SELECT COUNT(*) FROM messages WHERE direction='in' AND state='received'").fetchone()[0] == 2
+            print(json.dumps({"result": "PASS", "turns": 4, "signed_receipts": 4, "checkpoint_recovery": True,
                               "decisions": "operator test inputs", "model_inference_tested": False}))
     finally:
         for proc in processes:

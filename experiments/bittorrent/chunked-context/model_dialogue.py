@@ -54,6 +54,8 @@ def main():
     run.add_argument("--role", required=True, choices=("initiator", "responder"))
     run.add_argument("--bootstrap", action="append", default=[])
     run.add_argument("--timeout", type=int, default=3600)
+    run.add_argument("--resume-at-turn-3", action="store_true",
+                     help="Resume only a verified initiator checkpoint awaiting its third decision")
     run.add_argument("--model-command-json", help="Trusted argv array; reads context JSON on stdin, writes one reply on stdout")
     run.add_argument("--lab-bootstrap", help=argparse.SUPPRESS)
     for operation in ("read", "reply"):
@@ -80,16 +82,34 @@ def main():
         require(isinstance(command, list) and command and all(isinstance(x, str) and x for x in command),
                 "invalid model command")
     private, identity, box, offer, peer = load(root, "chunks")
+    history = []
+    if args.resume_at_turn_3:
+        require(args.role == "initiator" and directory.is_dir() and not directory.is_symlink(),
+                "invalid resume state")
+        request = directory / "request-3.json"
+        require(request.is_file() and not request.is_symlink() and not (directory / "reply-3.json").exists(),
+                "not waiting for turn 3")
+        context = json.loads(request.read_text(encoding="utf-8"))
+        history = context["history"]
+        require(context["task"] == TASK and context["turn"] == 3 and isinstance(history, list)
+                and len(history) == 2, "invalid checkpoint")
+        with closing(sqlite3.connect(f"file:{directory / 'journal.sqlite'}?mode=ro", uri=True)) as checkpoint:
+            rows = checkpoint.execute("SELECT turn,direction,id,state FROM messages ORDER BY turn").fetchall()
+        require(len(rows) == 2 and rows[0][0:2] == (1, "out") and rows[0][3] == "delivered"
+                and rows[1][0:2] == (2, "in") and rows[1][3] == "received", "invalid checkpoint")
+        for index, row in enumerate(rows):
+            require(history[index]["turn"] == row[0] and history[index]["id"] == row[2], "invalid checkpoint")
+            validate_text(history[index]["text"])
     lock = root / "dialogue-active.lock"
     write_new(lock, canonical({"session": str(args.session)}))
     try:
-        directory.mkdir(mode=0o700)
+        if not args.resume_at_turn_3:
+            directory.mkdir(mode=0o700)
     except BaseException:
         lock.unlink()
         raise
     deadline = time.monotonic() + args.timeout
     stage = "connecting"
-    history = []
 
     def event(phase, **fields):
         print(json.dumps({"session": str(args.session), "phase": phase, **fields}), flush=True)
@@ -152,8 +172,9 @@ def main():
         dbpath = directory / "journal.sqlite"
         _private_database(dbpath)
         with closing(sqlite3.connect(dbpath)) as db:
-            db.execute("CREATE TABLE messages(turn INTEGER PRIMARY KEY, direction TEXT, id TEXT, envelope TEXT, state TEXT)")
-            for turn in range(1, 5):
+            if not args.resume_at_turn_3:
+                db.execute("CREATE TABLE messages(turn INTEGER PRIMARY KEY, direction TEXT, id TEXT, envelope TEXT, state TEXT)")
+            for turn in range(3 if args.resume_at_turn_3 else 1, 5):
                 sending = (turn % 2 == 1) == (args.role == "initiator")
                 previous = history[-1]["id"] if history else None
                 if sending:

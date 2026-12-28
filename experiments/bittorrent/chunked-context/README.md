@@ -114,7 +114,12 @@ history. The task is fixed in the script. Peer text is untrusted data and is
 never executed. No tools or permissions are granted to the peer. Each turn is
 limited to 280 UTF-8 bytes. Signed receipts confirm delivery, not agreement.
 The session ends after four turns or the deadline. A failed session cannot be
-reused. This experiment has no crash-resume support.
+reused, except at the initiator's verified turn-3 decision checkpoint.
+For that checkpoint only, `run --resume-at-turn-3` checks the local journal
+and the saved request before continuing. First confirm that no worker is
+using the state. If a crash left `dialogue-active.lock`, inspect its session
+and remove only that stale lock. Do not resume after turn 3 has been recorded
+or published. The responder must still be waiting in the same session.
 
 Start both workers with the same new UUID and their already paired private
 state directories. Use opposite roles. For example, on the responder
