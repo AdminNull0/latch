@@ -145,8 +145,6 @@ def main():
                     reused = packet.exists()
                     if reused:
                         saved = read_json(packet)
-                        state["republications"] += 1
-                        save_state(state)
                     elif index == 0:
                         saved = {"envelope": encrypted([1, args.session.hex, 0, size, digest, PART_BYTES])}
                         write_new(packet, canonical(saved))
@@ -160,21 +158,34 @@ def main():
                         saved = {"envelope": encrypted(body), "items": items}
                         write_new(packet, canonical(saved))
                     envelope = saved["envelope"]
+                    published = directory / f"published-{index}.json"
+                    complete = reused and (index == 0 or
+                               (published.exists() and len(read_json(published)) == len(saved["items"])))
+                    expected = [1, args.session.hex, index, envelope["id"], "ok",
+                                digest if index == count else None]
+                    if reused:
+                        try:
+                            ack = decrypted(lookup("receipt_key", index, True))
+                            require(ack == expected, "unexpected receipt")
+                        except TimeoutError:
+                            pass
+                        else:
+                            state["next"] = index + 1
+                            save_state(state)
+                            emit("delivered", index=index, parts=count)
+                            continue
                     for attempt in range(3):
-                        if attempt:
+                        if reused or attempt:
                             state["republications"] += 1
                             save_state(state)
-                        if index:
-                            published = directory / f"published-{index}.json"
-                            complete = reused and published.exists() and len(read_json(published)) == len(saved["items"])
+                        # Retry the small manifest first when all items were published.
+                        if index and not (complete and attempt == 0):
                             publish_window(ses, saved["items"], published,
                                            interval=0.05 if args.lab_bootstrap else 2.5,
-                                           fresh=attempt > 0 or complete)
+                                           fresh=attempt > 0)
                         put(ses, private, offer, "mailbox", salt(args.session, index), envelope)
                         try:
                             ack = decrypted(lookup("receipt_key", index, True))
-                            expected = [1, args.session.hex, index, envelope["id"], "ok",
-                                        digest if index == count else None]
                             require(ack == expected, "unexpected receipt")
                             break
                         except TimeoutError:
