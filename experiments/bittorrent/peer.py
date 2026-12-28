@@ -223,8 +223,8 @@ def put(ses, private, offer, field, salt, envelope):
     return alert.num_success
 
 
-def get(ses, public, salt, lab=False):
-    end = time.monotonic() + 90
+def get(ses, public, salt, lab=False, timeout=90):
+    end = time.monotonic() + timeout
     while time.monotonic() < end:
         ses.dht_get_mutable_item(public, salt)
         for alert in iter_alerts(ses, lt.dht_mutable_item_alert, min(15, end - time.monotonic())):
@@ -232,6 +232,11 @@ def get(ses, public, salt, lab=False):
                 value = verified_value(alert, public, salt)
             except EmptyMutableItem:
                 continue
+            except ValueError as exc:
+                # Alerts from an earlier lookup can arrive after the next one starts.
+                if str(exc) == "unexpected DHT key or salt":
+                    continue
+                raise
             return json.loads(value), alert.seq
     raise TimeoutError("DHT item unavailable")
 

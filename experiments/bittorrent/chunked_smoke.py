@@ -52,13 +52,22 @@ def main():
             source, output = root / "source.bin", root / "output.bin"
             source.write_bytes(bytes(range(256)) * 64)
             sent = run(a, "send", "--file", source)
+            assert run(a, "refresh")["items"] == sent["items"]
             received = run(b, "receive", "--output", output)
             assert sent["id"] == received["id"] and received["receipt"] == "published"
             assert output.read_bytes() == source.read_bytes()
             assert run(a, "check")["status"] == "delivered"
             assert run(b, "receive", "--output", output)["status"] == "duplicate"
+            source.write_bytes(bytes(range(256)) * 16)
+            second = run(a, "send", "--file", source)
+            assert second["generation"] == sent["generation"] + 1
+            output2 = root / "output2.bin"
+            received2 = run(b, "receive", "--output", output2)
+            assert received2["id"] == second["id"] and output2.read_bytes() == source.read_bytes()
+            assert run(a, "check")["status"] == "delivered"
             print(json.dumps({"version": "chunked-context", "result": "PASS", "bytes": source.stat().st_size,
-                              "items": sent["items"], "receipt": True, "tamper_rejected": True}))
+                              "items": second["items"], "receipt": True, "sequential_slots": True,
+                              "tamper_rejected": True}))
     finally:
         nodes.clear()
 

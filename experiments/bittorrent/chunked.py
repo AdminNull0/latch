@@ -15,7 +15,7 @@ import uuid
 import libtorrent as lt
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from peer import (ACK_SALT, MAIL_SALT, atomic_json, check, initialize, iter_alerts, journal, load,
+from peer import (atomic_json, initialize, iter_alerts, journal, load,
                   make_session, put, read, require, validate_offer, write_new)
 from latch.secure_mail import canonical, open_envelope, seal
 
@@ -26,6 +26,38 @@ FANOUT = 20
 WRITE_WINDOW = 1
 READ_WINDOW = 4
 AAD = b"latch-dht-chunked-context-v1"
+
+
+def slots(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS chunk_slots (
+        direction TEXT NOT NULL, generation INTEGER NOT NULL, id TEXT NOT NULL,
+        PRIMARY KEY(direction,generation), UNIQUE(direction,id))""")
+
+
+def slot_salt(direction, generation):
+    require(direction in ("mail", "ack") and type(generation) is int and 0 < generation < 10**12)
+    return f"latch-chunks-{direction}-v2:{generation}".encode("ascii")
+
+
+def outgoing_slot(root, message_id, create=False):
+    with closing(journal(root)) as db:
+        slots(db)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT generation FROM chunk_slots WHERE direction='out' AND id=?",
+                             (message_id,)).fetchone()
+            if row:
+                return row[0]
+            require(create, "pending legacy message must be migrated with retry")
+            generation = db.execute("SELECT COALESCE(MAX(generation),0)+1 FROM chunk_slots WHERE direction='out'").fetchone()[0]
+            db.execute("INSERT INTO chunk_slots VALUES('out',?,?)", (generation, message_id))
+            return generation
+
+
+def incoming_slot(root):
+    with closing(journal(root)) as db:
+        slots(db)
+        return db.execute("SELECT COALESCE(MAX(generation),0) FROM chunk_slots WHERE direction='in'").fetchone()[0]
 
 
 def digest(value):
@@ -190,28 +222,50 @@ def publish(root, private, offer, ses, lab=False):
         directory = root / "chunks" / str(uuid.UUID(row["artifact"]))
         items = read(directory / "items.json")
         envelope = json.loads(row["envelope"])
+    generation = outgoing_slot(root, envelope["id"], create=True)
     publish_items(ses, items, lab, directory / "published.json")
-    copies = put(ses, private, offer, "mailbox", MAIL_SALT, envelope)
-    return {"status": "published", "id": envelope["id"], "items": len(items), "dht_store_acks": copies}
+    copies = put(ses, private, offer, "mailbox", slot_salt("mail", generation), envelope)
+    return {"status": "published", "id": envelope["id"], "generation": generation,
+            "items": len(items), "dht_store_acks": copies}
+
+
+def refresh_checkpoint(root, ses):
+    """Check pending immutable items before reusing an old checkpoint."""
+    with closing(journal(root)) as db:
+        row = db.execute("SELECT artifact,state FROM outbound WHERE singleton=1").fetchone()
+        require(row and row["state"] == "pending", "no pending message")
+        directory = root / "chunks" / str(uuid.UUID(row["artifact"]))
+        items = read(directory / "items.json")
+    found = fetch_items(ses, list(items))
+    require(found == items, "DHT items differ from the pending bundle")
+    atomic_json(directory / "published.json", {key: time.time() for key in items})
+    return {"status": "verified", "items": len(items)}
 
 
 def receive(root, private, identity, box, peer, ses, output):
     from peer import get
-    envelope, seq = get(ses, bytes.fromhex(peer["mailbox_key"]), MAIL_SALT)
+    last = incoming_slot(root)
+    generation = last + 1
+    key = bytes.fromhex(peer["mailbox_key"])
+    try:
+        envelope, seq = get(ses, key, slot_salt("mail", generation), timeout=20 if last else 90)
+    except TimeoutError:
+        if not last:
+            raise
+        generation = last
+        envelope, seq = get(ses, key, slot_salt("mail", generation))
     body = json.loads(open_envelope(envelope, peer["descriptor"], identity, box))
     require(isinstance(body, dict) and set(body) == {"v", "mode", "kind", "manifest"}
             and body["v"] == 1 and body["mode"] == MODE and body["kind"] == "chunks")
     with closing(journal(root)) as db:
         old = db.execute("SELECT * FROM inbox WHERE id=?", (envelope["id"],)).fetchone()
-        latest = db.execute("SELECT COALESCE(MAX(seq),0) FROM inbox").fetchone()[0]
-        require(seq >= latest, "stale DHT sequence")
+        slots(db)
         if old:
             ack = json.loads(old["ack"])
-            with db:
-                db.execute("UPDATE inbox SET seq=MAX(seq,?) WHERE id=?", (seq, envelope["id"]))
+            require(generation == last, "message reused in another slot")
             result = {"status": "duplicate", "id": envelope["id"]}
         else:
-            require(seq > latest, "conflicting DHT sequence")
+            require(generation == last + 1, "unexpected message slot")
             require(not output.exists(), "output already exists")
             plaintext = recover(ses, body["manifest"])
             write_new(output, plaintext)
@@ -219,13 +273,30 @@ def receive(root, private, identity, box, peer, ses, output):
                        canonical({"v": 1, "mode": MODE, "kind": "ack", "id": envelope["id"]}).decode())
             with db:
                 db.execute("INSERT INTO inbox VALUES(?,?,?)", (envelope["id"], seq, canonical(ack).decode()))
+                db.execute("INSERT INTO chunk_slots VALUES('in',?,?)", (generation, envelope["id"]))
             result = {"status": "received", "id": envelope["id"], "output": str(output)}
     try:
-        put(ses, private, private["offer"], "receipt", ACK_SALT, ack)
+        put(ses, private, private["offer"], "receipt", slot_salt("ack", generation), ack)
         result["receipt"] = "published"
     except TimeoutError:
         result["receipt"] = "pending; run receive again to republish"
     return result
+
+
+def check_delivery(root, identity, box, peer, ses):
+    from peer import get
+    with closing(journal(root)) as db:
+        row = db.execute("SELECT id,state FROM outbound WHERE singleton=1").fetchone()
+        require(row is not None, "no outgoing message")
+        if row["state"] == "delivered":
+            return {"status": "delivered", "id": row["id"]}
+    generation = outgoing_slot(root, row["id"])
+    envelope, _ = get(ses, bytes.fromhex(peer["receipt_key"]), slot_salt("ack", generation))
+    ack = json.loads(open_envelope(envelope, peer["descriptor"], identity, box))
+    require(ack == {"v": 1, "mode": MODE, "kind": "ack", "id": row["id"]}, "unexpected receipt")
+    with closing(journal(root)) as db, db:
+        db.execute("UPDATE outbound SET state='delivered' WHERE singleton=1 AND id=?", (row["id"],))
+    return {"status": "delivered", "id": row["id"]}
 
 
 def main():
@@ -234,7 +305,7 @@ def main():
     parser.add_argument("--bootstrap", action="append", default=[], metavar="IP:PORT")
     parser.add_argument("--lab-bootstrap", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("init", "offer", "status", "retry", "check"):
+    for name in ("init", "offer", "status", "retry", "refresh", "check"):
         sub.add_parser(name)
     p = sub.add_parser("pair")
     p.add_argument("--offer", type=Path, required=True)
@@ -273,10 +344,12 @@ def main():
                     result = publish(root, private, offer, ses, bool(args.lab_bootstrap))
                 elif args.command == "retry":
                     result = publish(root, private, offer, ses, bool(args.lab_bootstrap))
+                elif args.command == "refresh":
+                    result = refresh_checkpoint(root, ses)
                 elif args.command == "receive":
                     result = receive(root, private, identity, box, peer, ses, args.output)
                 else:
-                    result = check(root, MODE, identity, box, peer, ses, bool(args.lab_bootstrap))
+                    result = check_delivery(root, identity, box, peer, ses)
         print(json.dumps(result), flush=True)
     except (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, TypeError, InvalidSignature, InvalidTag) as exc:
         detail = "cryptographic verification failed" if isinstance(exc, (InvalidSignature, InvalidTag)) else str(exc)

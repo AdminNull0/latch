@@ -54,6 +54,14 @@ Public delivery remains unverified. A successful publish alone is not delivery.
 `retry` skips chunks acknowledged within the last 15 minutes using a local
 checkpoint. Acknowledgements do not guarantee that nodes still hold the data.
 Older chunks are republished. Avoid repeated retries against the public network.
+For an older pending bundle, `refresh` first checks that every immutable item
+is still retrievable and updates the checkpoint only if all match. Then use
+`retry` to publish the manifest. If `refresh` fails, the checkpoint is unchanged.
+
+Both peers must use the version with per-message DHT slots. Each direction
+persists its own generation counter. A pending legacy send can be migrated with
+`retry` after both peers update. Keep the existing state and pairing. Do not
+delete or restore an older copy of the journal, since it tracks the slots.
 
 ## Isolated benchmark and recovery test
 
