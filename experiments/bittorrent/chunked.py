@@ -15,9 +15,9 @@ import uuid
 import libtorrent as lt
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from latch.secure_mail import canonical, open_envelope, seal
 from peer import (ACK_SALT, MAIL_SALT, check, initialize, iter_alerts, journal, load,
                   make_session, put, read, require, validate_offer, write_new)
+from latch.secure_mail import canonical, open_envelope, seal
 
 MODE = "chunks"
 MAX_BYTES = 64 * 1024

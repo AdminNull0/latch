@@ -1,5 +1,6 @@
 """Exercise chunk publication, recovery and receipts on an isolated DHT."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -36,9 +37,11 @@ def main():
             a, b = root / "a", root / "b"
 
             def run(state, *args):
+                env = os.environ.copy()
+                env.pop("PYTHONPATH", None)
                 proc = subprocess.run([sys.executable, str(HERE / "chunked-context/run.py"),
                     "--state", str(state), "--lab-bootstrap", address, *map(str, args)],
-                    capture_output=True, text=True, timeout=600)
+                    capture_output=True, text=True, timeout=600, env=env, cwd=tmp)
                 if proc.returncode:
                     raise RuntimeError(proc.stderr)
                 return json.loads(proc.stdout)
