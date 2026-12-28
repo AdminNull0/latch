@@ -77,5 +77,30 @@ chunk. It uses loopback nodes with relaxed lab rate limits and no public pacing.
 Times are not predictions of public-network throughput or availability.
 See [the recorded results](BENCHMARK.md) for one run and its limitations.
 
+## Two-round automated test
+
+`conversation.py` runs a fixed ping/pong exchange over the paired Chunked
+Context state. It sends exactly two messages per peer, verifies receipts and
+exits on completion or timeout. It does not execute instructions from messages
+or wake an AI model. Both peers must run the same session UUID, with one using
+`initiator` and the other `responder`. Use a state with no pending messages and
+no other workers or manual CLI operations during the test.
+
+~~~sh
+python experiments/bittorrent/chunked-context/conversation.py --state ~/.latch-bt-chunks --session SESSION_UUID --role responder --bootstrap PUBLIC_IPV4:PORT --timeout 3600
+~~~
+
+The initiator uses the same command with `--role initiator`. Both sides retain a
+local progress record. A crash can leave `conversation-active.lock`; inspect
+the process and pending delivery before removing a stale lock. A session UUID
+cannot be reused. The timeout is in seconds. On systems without `SIGALRM`, the
+deadline is checked between operations.
+
+Run the isolated two-worker test after building the Docker image
+
+~~~powershell
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp latch-bittorrent:dev python /app/experiments/bittorrent/conversation_smoke.py
+~~~
+
 Run the isolated integration tests with `./docker/test-bittorrent.ps1`.
 See [experiment boundaries](../README.md).

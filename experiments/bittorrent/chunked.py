@@ -242,15 +242,16 @@ def refresh_checkpoint(root, ses):
     return {"status": "verified", "items": len(items)}
 
 
-def receive(root, private, identity, box, peer, ses, output):
+def receive(root, private, identity, box, peer, ses, output, wait_seconds=None):
     from peer import get
     last = incoming_slot(root)
     generation = last + 1
     key = bytes.fromhex(peer["mailbox_key"])
     try:
-        envelope, seq = get(ses, key, slot_salt("mail", generation), timeout=20 if last else 90)
+        envelope, seq = get(ses, key, slot_salt("mail", generation),
+                            timeout=wait_seconds if wait_seconds is not None else (20 if last else 90))
     except TimeoutError:
-        if not last:
+        if not last or wait_seconds is not None:
             raise
         generation = last
         envelope, seq = get(ses, key, slot_salt("mail", generation))
@@ -283,7 +284,7 @@ def receive(root, private, identity, box, peer, ses, output):
     return result
 
 
-def check_delivery(root, identity, box, peer, ses):
+def check_delivery(root, identity, box, peer, ses, wait_seconds=90):
     from peer import get
     with closing(journal(root)) as db:
         row = db.execute("SELECT id,state FROM outbound WHERE singleton=1").fetchone()
@@ -291,7 +292,7 @@ def check_delivery(root, identity, box, peer, ses):
         if row["state"] == "delivered":
             return {"status": "delivered", "id": row["id"]}
     generation = outgoing_slot(root, row["id"])
-    envelope, _ = get(ses, bytes.fromhex(peer["receipt_key"]), slot_salt("ack", generation))
+    envelope, _ = get(ses, bytes.fromhex(peer["receipt_key"]), slot_salt("ack", generation), timeout=wait_seconds)
     ack = json.loads(open_envelope(envelope, peer["descriptor"], identity, box))
     require(ack == {"v": 1, "mode": MODE, "kind": "ack", "id": row["id"]}, "unexpected receipt")
     with closing(journal(root)) as db, db:
