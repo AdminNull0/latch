@@ -38,6 +38,11 @@ Previously acknowledged parts are not resent. After an acknowledgment timeout,
 the current part's DHT items may be republished. DHT nodes can evict data, so
 recovery can still fail. Start a new session if envelopes expire.
 
+Publication uses up to four in-flight immutable items. Public sends remain
+paced at one new item per 2.5 seconds. Checkpoints retain acknowledged items
+for up to 15 minutes. Resuming a partially published part can reuse those
+checkpoints. An acknowledgment timeout republishes that part.
+
 ## Isolated test
 
 ~~~powershell

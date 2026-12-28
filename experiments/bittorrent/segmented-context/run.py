@@ -12,9 +12,10 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from chunked import MAX_BYTES, bundle, publish_items, recover, validate_manifest
+from chunked import MAX_BYTES, bundle, recover, validate_manifest
 from peer import atomic_json, canonical, get, load, make_session, put, require, write_new
 from latch.secure_mail import open_envelope, seal
+from publish_window import publish_window
 
 MAX_LOGICAL = 64 * 1024 * 1024
 PART_BYTES = MAX_BYTES
@@ -164,8 +165,11 @@ def main():
                             state["republications"] += 1
                             save_state(state)
                         if index:
-                            publish_items(ses, saved["items"], bool(args.lab_bootstrap),
-                                          directory / f"published-{index}.json" if attempt == 0 and not reused else None)
+                            published = directory / f"published-{index}.json"
+                            complete = reused and published.exists() and len(read_json(published)) == len(saved["items"])
+                            publish_window(ses, saved["items"], published,
+                                           interval=0.05 if args.lab_bootstrap else 2.5,
+                                           fresh=attempt > 0 or complete)
                         put(ses, private, offer, "mailbox", salt(args.session, index), envelope)
                         try:
                             ack = decrypted(lookup("receipt_key", index, True))
