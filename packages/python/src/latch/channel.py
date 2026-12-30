@@ -21,7 +21,7 @@ from .commands import parse_command, expand_macro, _json
 from .command_policy import load_policy, validate_policy, LOCAL_ACTIONS
 from .negotiation import COMMANDS, TASKS, TEXT, advertisement, validate_advertisement
 from .ntfy_transport import NtfyTransport
-from .process_liveness import process_alive
+from .process_liveness import process_alive, process_start
 from .secure_mail import (_box_key, _new_file, _private_database, canonical, descriptor,
                           open_envelope, seal, verify_descriptor, verify_envelope)
 
@@ -99,8 +99,11 @@ class Channel:
             """)
             db.execute("BEGIN IMMEDIATE")
             for table in ("listener", "supervisor"):
-                if "pid" not in {column[1] for column in db.execute("PRAGMA table_info(" + table + ")")}:
+                columns = {column[1] for column in db.execute("PRAGMA table_info(" + table + ")")}
+                if "pid" not in columns:
                     db.execute("ALTER TABLE " + table + " ADD COLUMN pid INTEGER")
+                if "started" not in columns:
+                    db.execute("ALTER TABLE " + table + " ADD COLUMN started TEXT")
             db.execute("INSERT OR IGNORE INTO state(singleton,session,owner) VALUES(1,?,?)",
                        (self.session, self.identity.peer_id))
             row = db.execute("SELECT session,owner FROM state").fetchone()
@@ -280,7 +283,7 @@ class Channel:
             db.execute("UPDATE state SET desired=0,deadline=0,heartbeat=0,remote=0")
             db.execute("UPDATE outgoing SET acked=2 WHERE acked=0")
             db.execute("UPDATE outgoing SET attempts=12 WHERE control=1")
-            db.execute("UPDATE listener SET token=NULL,until=0,error=NULL,pid=NULL")
+            db.execute("UPDATE listener SET token=NULL,until=0,error=NULL,pid=NULL,started=NULL")
         self.cancel_task_delivery()
 
     def retry(self, message_id):
@@ -317,16 +320,17 @@ class Channel:
             row["pending"] = db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0").fetchone()[0]
             row["exhausted"] = db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0 AND attempts>=12").fetchone()[0]
             row["unread"] = db.execute("SELECT COUNT(*) FROM incoming WHERE seen=0").fetchone()[0]
-            listener = db.execute("SELECT token,until,error,pid FROM listener").fetchone()
+            listener = db.execute("SELECT token,until,error,pid,started FROM listener").fetchone()
             row["listener_error"] = listener["error"]
-            supervisor = db.execute("SELECT until,child_pid,restarts,pid FROM supervisor").fetchone()
-            row["supervisor_alive"] = supervisor["until"] > int(time.time()) and process_alive(supervisor["pid"])
+            supervisor = db.execute("SELECT until,child_pid,restarts,pid,started FROM supervisor").fetchone()
+            row["supervisor_alive"] = supervisor["until"] > int(time.time()) and process_alive(supervisor["pid"], supervisor["started"])
             row["listener_restarts"] = supervisor["restarts"]
             row["features"] = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
             row["remote_types"] = json.loads(db.execute("SELECT remote_types FROM negotiation").fetchone()[0])
             row["legacy"] = bool(db.execute("SELECT legacy FROM negotiation").fetchone()[0])
         row["heartbeat_age_seconds"] = max(0, int(time.time()) - row["heartbeat"]) if row["heartbeat"] else None
-        row["listener_alive"] = bool(listener["token"] and listener["until"] > int(time.time()) and process_alive(listener["pid"]))
+        row["listener_alive"] = bool(listener["token"] and listener["until"] > int(time.time())
+                                     and process_alive(listener["pid"], listener["started"]))
         row["state"] = {0: "closed", 1: "open", 2: "closing"}[row.pop("desired")]
         if row["state"] != "closed" and row["deadline"] <= int(time.time()):
             row["state"] = "expired"
@@ -569,8 +573,11 @@ class Channel:
         token = listener_token()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            changed = db.execute("UPDATE listener SET token=?,until=?,error=NULL,pid=? WHERE until<=?",
-                                 (token, int(time.time()) + 120, os.getpid(), int(time.time()))).rowcount
+            previous = db.execute("SELECT token,pid,started FROM listener").fetchone()
+            if previous["token"] and previous["pid"] and not process_alive(previous["pid"], previous["started"]):
+                db.execute("UPDATE listener SET token=NULL,until=0,pid=NULL,started=NULL WHERE token=?", (previous["token"],))
+            changed = db.execute("UPDATE listener SET token=?,until=?,error=NULL,pid=?,started=? WHERE until<=?",
+                                 (token, int(time.time()) + 120, os.getpid(), process_start(os.getpid()), int(time.time()))).rowcount
             if not changed:
                 return
         delay = interval
@@ -611,7 +618,7 @@ class Channel:
             if hasattr(self.transport, "close"):
                 self.transport.close()
             with closing(self.connect()) as db, db:
-                db.execute("UPDATE listener SET token=NULL,until=0,pid=NULL WHERE token=?", (token,))
+                db.execute("UPDATE listener SET token=NULL,until=0,pid=NULL,started=NULL WHERE token=?", (token,))
 
     def launch(self):
         options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -798,12 +805,15 @@ def main():
     server_commands = server.add_subparsers(dest="server_command", required=True)
     sub = server_commands.add_parser("on")
     sub.add_argument("--seconds", type=int, default=SESSION_SECONDS)
+    sub = server_commands.add_parser("run", help="Run the supervisor in the foreground")
+    sub.add_argument("--open", action="store_true", help="Open the channel if it is closed")
+    sub.add_argument("--seconds", type=int, default=SESSION_SECONDS)
     server_commands.add_parser("off")
     server_commands.add_parser("status")
     commands.add_parser("_listen", help=argparse.SUPPRESS)
     commands.add_parser("_supervise", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.command == "server":
+    if args.command == "server" and args.server_command != "run":
         args.command = {"on": "open", "off": "_stop", "status": "status"}[args.server_command]
     try:
         root = Path(args.state)
@@ -841,6 +851,26 @@ def main():
             result = policy
         else:
             channel = Channel(root)
+            if args.command == "server" and args.server_command == "run":
+                import signal
+                from .supervisor import supervise
+                if args.open:
+                    channel.start(args.seconds)
+                status = channel.status()
+                if status["state"] not in ("open", "closing"):
+                    return
+                if status["supervisor_alive"]:
+                    raise ValueError("an open channel without a live supervisor is required")
+                def interrupt(signum, frame):
+                    raise KeyboardInterrupt
+                previous = signal.signal(signal.SIGTERM, interrupt)
+                try:
+                    supervise(channel)
+                except KeyboardInterrupt:
+                    pass
+                finally:
+                    signal.signal(signal.SIGTERM, previous)
+                return
             if args.command == "_listen":
                 channel.run()
                 return

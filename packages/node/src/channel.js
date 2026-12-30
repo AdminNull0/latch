@@ -11,7 +11,7 @@ import { AdaptiveTransport } from './adaptive.js'
 import { parseCommandJson } from './commands.js'
 import { loadChannelPolicy, advertisement, validateAdvertisement, COMMANDS, TASKS, TEXT } from './channel-policy.js'
 import { TaskStore, TaskRuntime } from './task-runtime.js'
-import { processAlive } from './process-liveness.js'
+import { processAlive, processStart } from './process-liveness.js'
 
 const now = () => Math.floor(Date.now() / 1000)
 const read = path => JSON.parse(readFileSync(path, 'utf8'))
@@ -78,8 +78,11 @@ export class Channel {
       db.exec(schema)
       transaction(db, () => {
         for (const table of ['listener', 'supervisor']) {
-          if (!db.prepare('PRAGMA table_info(' + table + ')').all().some(c => c.name === 'pid'))
+          const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name)
+          if (!columns.includes('pid'))
             db.exec('ALTER TABLE ' + table + ' ADD COLUMN pid INTEGER')
+          if (!columns.includes('started'))
+            db.exec('ALTER TABLE ' + table + ' ADD COLUMN started TEXT')
         }
         run(db, 'INSERT OR IGNORE INTO state(singleton,session,owner) VALUES(1,?,?)', this.session, this.identity.peerId)
         const row = one(db, 'SELECT session,owner FROM state')
@@ -227,7 +230,7 @@ export class Channel {
     this.db(db => transaction(db, () => {
       db.exec('UPDATE state SET desired=0,deadline=0,heartbeat=0,remote=0')
       db.exec('UPDATE outgoing SET acked=2 WHERE acked=0; UPDATE outgoing SET attempts=12 WHERE control=1')
-      db.exec('UPDATE listener SET token=NULL,until=0,error=NULL,pid=NULL')
+      db.exec('UPDATE listener SET token=NULL,until=0,error=NULL,pid=NULL,started=NULL')
     }))
     this.cancelDeliveries()
   }
@@ -259,9 +262,9 @@ export class Channel {
       row.features = JSON.parse(one(db, 'SELECT features FROM capabilities').features)
       row.remote_types = JSON.parse(negotiation.remote_types)
       row.legacy = !!negotiation.legacy
-      row.listener_alive = !!listener.token && listener.until > now() && processAlive(listener.pid)
-      const supervisor = one(db, 'SELECT until,restarts,pid FROM supervisor')
-      row.supervisor_alive = supervisor.until > now() && processAlive(supervisor.pid)
+      row.listener_alive = !!listener.token && listener.until > now() && processAlive(listener.pid, listener.started)
+      const supervisor = one(db, 'SELECT until,restarts,pid,started FROM supervisor')
+      row.supervisor_alive = supervisor.until > now() && processAlive(supervisor.pid, supervisor.started)
       row.heartbeat_age_seconds = row.heartbeat ? Math.max(0, now() - row.heartbeat) : null
       row.listener_restarts = supervisor.restarts
       row.listener_error = listener.error
@@ -426,8 +429,13 @@ export class Channel {
     if (interval === 10 && lstatExists(join(this.root, 'routes.json'))) interval = 5
     const token = /^[0-9a-f]{32}$/.test(process.env.LATCH_LISTENER_TOKEN || '')
       ? process.env.LATCH_LISTENER_TOKEN : randomBytes(16).toString('hex')
-    const acquired = this.db(db => transaction(db, () =>
-      run(db, 'UPDATE listener SET token=?,until=?,error=NULL,pid=? WHERE until<=?', token, now() + 120, process.pid, now()).changes))
+    const acquired = this.db(db => transaction(db, () => {
+      const previous = one(db, 'SELECT token,pid,started FROM listener')
+      if (previous.token && previous.pid && !processAlive(previous.pid, previous.started))
+        run(db, 'UPDATE listener SET token=NULL,until=0,pid=NULL,started=NULL WHERE token=?', previous.token)
+      return run(db, 'UPDATE listener SET token=?,until=?,error=NULL,pid=?,started=? WHERE until<=?',
+        token, now() + 120, process.pid, processStart(process.pid), now()).changes
+    }))
     if (!acquired) return
     let delay = interval
     try {
@@ -451,7 +459,7 @@ export class Channel {
       }
     } finally {
       this.transport.close?.()
-      this.db(db => run(db, 'UPDATE listener SET token=NULL,until=0,pid=NULL WHERE token=?', token))
+      this.db(db => run(db, 'UPDATE listener SET token=NULL,until=0,pid=NULL,started=NULL WHERE token=?', token))
     }
   }
 }

@@ -1,11 +1,38 @@
 """Best-effort process checks within the channel's local PID namespace."""
 import os
 import sys
+from functools import lru_cache
 
 
-def process_alive(pid):
+@lru_cache(maxsize=1)
+def _boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as file:
+            return file.read().strip()
+    except OSError:
+        return None
+
+
+def process_start(pid):
+    """Linux process identity across PID reuse; unavailable on other platforms."""
+    if not sys.platform.startswith("linux") or not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as file:
+            ticks = file.read().rsplit(")", 1)[1].split()[19]
+        boot = _boot_id()
+        return f"linux:{boot}:{ticks}" if boot else None
+    except (OSError, IndexError):
+        return None
+
+
+def process_alive(pid, started=None):
     if not isinstance(pid, int) or pid <= 0:
         return False
+    if started:
+        current = process_start(pid)
+        if current and current != started:
+            return False
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes

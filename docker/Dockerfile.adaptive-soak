@@ -1,0 +1,10 @@
+FROM binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d AS ntfy
+FROM python:3.12-slim
+WORKDIR /app
+COPY --from=ntfy /usr/bin/ntfy /usr/local/bin/ntfy
+COPY packages/python /app/packages/python
+RUN pip install --no-cache-dir "./packages/python[iroh,secure-mail]"
+COPY scripts/adaptive_soak.py /app/adaptive_soak.py
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 10001:10001
+ENTRYPOINT ["python", "/app/adaptive_soak.py"]

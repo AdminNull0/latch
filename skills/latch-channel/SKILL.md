@@ -40,6 +40,9 @@ for every command. Never display or transmit its private key files.
   run `server off`. This immediately disables the local listener and cancels
   queued deliveries. Use `close` when the user wants a graceful peer notification.
   `server status` reports local state. These controls do not manage ntfy.sh.
+- For a host service manager or container, use `server run` as the foreground
+  process. Add `--open --seconds N` only when authorized to open a session.
+  The host must restart the service if the entire process tree is killed.
 - Use `label NAME` to change the local display label. Labels do not establish
   identity. Pair only after verifying the peer ID through a trusted channel.
 - Use `command` on stdin for an explicit slash command. Supported commands

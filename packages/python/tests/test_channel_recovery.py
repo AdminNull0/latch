@@ -11,7 +11,7 @@ import time
 import pytest
 
 from latch.channel import Channel, pair, setup
-from latch.process_liveness import process_alive
+from latch.process_liveness import process_alive, process_start
 from latch.secure_mail import seal
 
 
@@ -35,6 +35,17 @@ def test_dead_process_leases_are_not_reported_alive(tmp_path):
         db.execute("UPDATE supervisor SET token='old',until=?,pid=?", (until, dead.pid))
     status = c.status()
     assert not status["listener_alive"] and not status["supervisor_alive"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux process start identity")
+def test_reused_pid_is_not_a_live_lease(tmp_path):
+    c = paired(tmp_path)
+    assert process_start(os.getpid()) and process_alive(os.getpid(), process_start(os.getpid()))
+    with closing(c.connect()) as db, db:
+        until = int(time.time()) + 120
+        db.execute("UPDATE listener SET token='old',until=?,pid=?,started='linux:old:0'", (until, os.getpid()))
+        db.execute("UPDATE supervisor SET token='old',until=?,pid=?,started='linux:old:0'", (until, os.getpid()))
+    assert not c.status()["listener_alive"] and not c.status()["supervisor_alive"]
 
 
 def test_retry_preserves_envelope_and_is_bounded(tmp_path):
@@ -122,3 +133,39 @@ def test_supervisor_reclaims_dead_process_leases(tmp_path, runtime):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Docker POSIX service shutdown")
+@pytest.mark.parametrize("runtime", ["python", "node"])
+def test_foreground_service_preserves_session_on_shutdown(tmp_path, runtime):
+    c = paired(tmp_path)
+    cli = Path(__file__).resolve().parents[2] / "node/src/channel-cli.js"
+    command = ([sys.executable, "-m", "latch.channel", "--state", str(c.root)]
+               if runtime == "python" else ["node", str(cli), "--state", str(c.root)])
+    assert subprocess.run(command + ["server", "run"], timeout=15, capture_output=True).returncode == 0
+    assert c.status()["state"] == "closed"
+    if sys.platform.startswith("linux"):
+        c.start(180)
+        with closing(c.connect()) as db, db:
+            until = int(time.time()) + 120
+            db.execute("UPDATE listener SET token='old',until=?,pid=?,started='linux:old:0'", (until, os.getpid()))
+            db.execute("UPDATE supervisor SET token='old',until=?,pid=?,started='linux:old:0'", (until, os.getpid()))
+    service = subprocess.Popen(command + ["server", "run", "--open", "--seconds", "180"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        end = time.monotonic() + 20
+        while time.monotonic() < end and service.poll() is None:
+            if c.status()["listener_alive"]:
+                break
+            time.sleep(0.2)
+        assert c.status()["supervisor_alive"] and c.status()["listener_alive"]
+        service.terminate()
+        assert service.wait(timeout=15) == 0
+        status = c.status()
+        assert status["state"] == "open" and not status["supervisor_alive"] and not status["listener_alive"]
+        assert status["pending"] > 0
+    finally:
+        if service.poll() is None:
+            service.kill()
+            service.wait()
+        c.stop()

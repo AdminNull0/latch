@@ -1,0 +1,8 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY packages/python /app/packages/python
+RUN pip install --no-cache-dir "./packages/python[iroh,secure-mail]"
+RUN mkdir -p /state/channel && chown -R 10001:10001 /state && chmod 0700 /state /state/channel
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 10001:10001
+ENTRYPOINT ["latch-channel", "--state", "/state/channel", "server", "run"]

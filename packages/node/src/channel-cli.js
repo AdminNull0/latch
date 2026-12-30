@@ -66,10 +66,11 @@ async function main() {
     offer: { type: 'string' }, output: { type: 'string' }, 'offer-out': { type: 'string' },
     'expected-peer-id': { type: 'string' }, seconds: { type: 'string' }, parameters: { type: 'string' },
     'allow-task': { type: 'boolean' }, 'allow-sensitive': { type: 'boolean' }, file: { type: 'string' },
+    open: { type: 'boolean' },
   } })
   if (f.help) {
     console.log('latch-channel [--state DIRECTORY] COMMAND\n' +
-      'Commands: setup, join, offer, pair, label, open, close, server on|off|status,\n' +
+      'Commands: setup, join, offer, pair, label, open, close, server on|off|status|run,\n' +
       'send, retry ID, send-legacy, compat on|off, inbox, wait, status, command, policy, config')
     return
   }
@@ -85,6 +86,19 @@ async function main() {
   if (cmd === 'pair') { pairChannel(f.state, read(f.offer), f['expected-peer-id']); write({ status: 'paired' }); return }
   if (cmd === 'label') { write(labelChannel(f.state, arg)); return }
   const channel = new Channel(f.state)
+  if (cmd === 'server' && arg === 'run') {
+    if (f.open) await channel.start(seconds)
+    const status = channel.status()
+    if (!['open', 'closing'].includes(status.state)) return
+    if (status.supervisor_alive) fail()
+    const { supervise } = await import('./supervisor.js')
+    const controller = new AbortController()
+    const interrupt = () => controller.abort()
+    process.once('SIGTERM', interrupt); process.once('SIGINT', interrupt)
+    try { await supervise(channel, fileURLToPath(import.meta.url), { signal: controller.signal }) }
+    finally { process.removeListener('SIGTERM', interrupt); process.removeListener('SIGINT', interrupt) }
+    return
+  }
   if (cmd === '_listen') { await channel.run(); return }
   if (cmd === '_supervise') {
     const { supervise } = await import('./supervisor.js')

@@ -1,0 +1,23 @@
+[Unit]
+Description=Latch channel supervisor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=latch
+Group=latch
+StateDirectory=latch
+UMask=0077
+ExecStart=/opt/latch/venv/bin/latch-channel --state /var/lib/latch/channel server run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=mixed
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

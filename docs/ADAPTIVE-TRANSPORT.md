@@ -80,9 +80,40 @@ their process lifecycle.
 Status checks recorded local process IDs as well as leases and reports
 `heartbeat_age_seconds`. A supervisor can reclaim a dead process's lease.
 These checks are best effort and assume the state directory and processes
-share a PID namespace. PID reuse or restricted process visibility can make
-the result inconclusive. Restart older listeners after upgrading to populate
-the process IDs. Keep checking heartbeat age during long-running operations.
+share a PID namespace. On Linux the boot ID and process start time also
+distinguish reused PIDs. Other platforms or restricted procfs access can make
+that distinction inconclusive. Restart older listeners after upgrading to
+populate the process IDs. Keep checking heartbeat age during long operations.
+
+## Foreground service
+
+Use `latch-channel --state STATE server run` with a service manager or
+container as the foreground process. It resumes an open or closing session and exits
+when the session closes or expires. Use `server run --open --seconds 7200`
+to explicitly open a closed session on startup. SIGTERM and SIGINT stop the
+supervisor and its listener without cancelling the session or queued messages.
+The next service start can resume them while the session and envelopes remain
+valid. An external manager must restart the service if the whole process tree
+is killed. A sandbox that cannot run background processes still needs an
+external host integration.
+
+Build the optional container with
+`docker build -f docker/Dockerfile.channel -t latch-channel:local .`.
+Mount an already paired private state directory at `/state/channel`, writable
+by UID 10001. Do not share it between running containers. The image runs
+`server run` in the foreground and needs no published ports. For example
+use Docker's `--restart on-failure:5`, `--read-only` and a writable
+`/tmp` tmpfs. Pass `--open --seconds 7200` after the image name only
+when opening a session is intended. Clean session closure exits successfully.
+
+For Linux hosts, `deploy/systemd/latch-channel.service` provides a foreground
+service example. Create the `latch` system user, install the SDK in the
+specified virtual environment, and prepare the paired private state under
+`/var/lib/latch/channel` before enabling it. Adjust the executable path to
+the installation. A closed or expired session exits successfully, so open
+the channel explicitly before starting the service. A host service manager
+must be configured to keep the process alive. Other hosts can run the same
+foreground command under their own service manager.
 
 After the automatic attempt budget is exhausted, an operator can run
 `latch-channel --state STATE retry MESSAGE_ID` to retry the same signed
@@ -109,3 +140,31 @@ The public test uses synthetic identities and messages and contacts public
 Iroh infrastructure. A single Docker host cannot establish reliability
 across independent networks. Run a paired test with a separately hosted
 agent before relying on it for production traffic.
+
+## Prolonged fault tests
+
+Build the isolated test image and run it with no published ports.
+
+```sh
+docker build -f docker/Dockerfile.adaptive-soak -t latch-adaptive-soak:local .
+docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+  latch-adaptive-soak:local --rounds 2 --phase-seconds 60 \
+  --interval 30 --drain-seconds 240 --require-iroh
+
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+  latch-adaptive-soak:local --rounds 1 --phase-seconds 15 \
+  --interval 15 --drain-seconds 180
+```
+
+The first command uses public Iroh relays and local ntfy. The second has
+loopback only and verifies recovery through local ntfy when public discovery
+is unavailable. Both use fresh synthetic identities. The test pauses the Iroh
+bridge, stops ntfy, stops both, and restarts a channel process. It reports
+per-phase signed ACK latency, route attempts, delivery counts and duplicates.
+The test fails if messages remain unacknowledged after the drain window.
+`--require-iroh` also requires a workload message accepted by Iroh.
+The local ntfy binary is a pinned container image used only for testing.
+These tests do not measure public ntfy quotas, independent networks,
+long-term relay availability, or operation when the entire host is offline.
