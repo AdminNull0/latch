@@ -24,8 +24,7 @@ const read = path => parseCommandJson(readFileSync(path, 'utf8'))
 const fail = () => { throw new Error('invalid arguments') }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function launch(channel) {
-  if (channel.status().listener_alive) return
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--state', channel.root, '_listen'],
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--state', channel.root, '_supervise'],
     { detached: true, stdio: 'ignore', windowsHide: true })
   child.unref()
   for (let i = 0; i < 50 && !channel.status().listener_alive; i++) await wait(100)
@@ -87,6 +86,10 @@ async function main() {
   if (cmd === 'label') { write(labelChannel(f.state, arg)); return }
   const channel = new Channel(f.state)
   if (cmd === '_listen') { await channel.run(); return }
+  if (cmd === '_supervise') {
+    const { supervise } = await import('./supervisor.js')
+    await supervise(channel, fileURLToPath(import.meta.url)); return
+  }
   if (cmd === 'open' || (cmd === 'server' && arg === 'on')) {
     await channel.start(seconds); await launch(channel); write(channel.status()); return
   }

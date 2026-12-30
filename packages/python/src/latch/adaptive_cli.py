@@ -12,7 +12,7 @@ from .secure_mail import _new_file
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("configure", "listen", "read", "publish", "status"))
+    parser.add_argument("operation", choices=("configure", "listen", "read", "publish", "status", "metrics"))
     parser.add_argument("state", type=Path)
     parser.add_argument("--routes", default="iroh,ntfy")
     args = parser.parse_args()
@@ -41,6 +41,20 @@ def main():
                 if len(raw) > LIMIT:
                     raise ValueError("message too large")
                 result = transport.publish(config["topic"], json.loads(raw), public)
+            elif args.operation == "metrics":
+                from contextlib import closing
+                with closing(transport.db()) as db:
+                    result = {"attempts": [dict(zip(("id", "route", "outcome", "elapsed_ms", "at"), row))
+                        for row in db.execute("SELECT id,route,outcome,elapsed_ms,at FROM attempts ORDER BY seq DESC LIMIT 100")]}
+                import sqlite3
+                channel_db = root / "channel.sqlite"
+                result["received"] = []
+                if channel_db.exists():
+                    with closing(sqlite3.connect(channel_db.as_uri() + "?mode=ro", uri=True)) as db:
+                        for (key,) in db.execute("SELECT id FROM events ORDER BY rowid DESC LIMIT 100"):
+                            parts = key.split(":")
+                            if len(parts) >= 3 and parts[0] in ("iroh", "ntfy"):
+                                result["received"].append({"id": parts[-1], "route": parts[0]})
             else:
                 from contextlib import closing
                 with closing(transport.db()) as db:

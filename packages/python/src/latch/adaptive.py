@@ -9,7 +9,7 @@ import sys
 import time
 import urllib.error
 
-from .iroh_bridge import inbox
+from .iroh_bridge import inbox, request_send
 from .ntfy_transport import NtfyTransport
 from .secure_mail import _private_database, canonical, verify_envelope
 
@@ -42,6 +42,9 @@ class AdaptiveTransport:
                     failures INTEGER NOT NULL, PRIMARY KEY(route,direction));
                 CREATE TABLE IF NOT EXISTS delivery (
                     id TEXT PRIMARY KEY, turn INTEGER NOT NULL, last INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS attempts (
+                    seq INTEGER PRIMARY KEY, id TEXT NOT NULL, route TEXT NOT NULL,
+                    outcome TEXT NOT NULL, elapsed_ms INTEGER NOT NULL, at INTEGER NOT NULL);
             """)
 
     def db(self):
@@ -79,13 +82,20 @@ class AdaptiveTransport:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT failures FROM health WHERE route=? AND direction=?", (route, direction)).fetchone()
             count = min(8, (row[0] if row else 0) + 1)
-            delay = max(5 * 2 ** (count - 1), retry_after or 0)
+            delay = max(min(60, 5 * 2 ** (count - 1)), retry_after or 0)
             db.execute("INSERT OR REPLACE INTO health VALUES (?,?,?,?)",
                        (route, direction, int(time.time()) + delay, count))
 
     def _ok(self, route, direction):
         with closing(self.db()) as db, db:
             db.execute("DELETE FROM health WHERE route=? AND direction=?", (route, direction))
+
+    def _record(self, message_id, route, outcome, started):
+        # Store transport metadata only. Acceptance is distinct from a signed Latch ACK.
+        with closing(self.db()) as db, db:
+            db.execute("INSERT INTO attempts(id,route,outcome,elapsed_ms,at) VALUES(?,?,?,?,?)",
+                       (message_id, route, outcome, int((time.monotonic() - started) * 1000), int(time.time())))
+            db.execute("DELETE FROM attempts WHERE seq <= (SELECT coalesce(max(seq),0)-10000 FROM attempts)")
 
     @staticmethod
     def _retry_after(exc):
@@ -122,21 +132,38 @@ class AdaptiveTransport:
         for route in routes:
             if not self._available(route, "send"):
                 continue
+            started = time.monotonic()
             try:
                 if route == "ntfy":
                     result = self.ntfy.publish(topic, envelope, sender_descriptor)
                 else:
-                    proc = subprocess.run([sys.executable, "-m", "latch.iroh_bridge", "send", str(self.root)],
-                                          input=raw, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=65)
-                    if proc.returncode:
-                        raise OSError("Iroh unavailable")
+                    if (self.root / "iroh-requests.sqlite").exists():
+                        request_send(self.root, raw, wait_seconds=8 if "ntfy" in self.routes else 25)
+                    else:
+                        proc = subprocess.run([sys.executable, "-m", "latch.iroh_bridge", "send", str(self.root)],
+                                              input=raw, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12)
+                        if proc.returncode == 2:
+                            raise ValueError("Iroh rejected the signed envelope")
+                        if proc.returncode:
+                            raise OSError("Iroh unavailable")
                     result = envelope["id"]
                 self._ok(route, "send")
+                self._record(envelope["id"], route, "accepted", started)
                 return result
             except subprocess.TimeoutExpired:
                 self._failed(route, "send")
+                self._record(envelope["id"], route, "timeout", started)
             except OSError as exc:
-                self._failed(route, "send", self._retry_after(exc))
+                try:
+                    delay = self._retry_after(exc)
+                except (PermissionError, ValueError):
+                    self._record(envelope["id"], route, "denied", started)
+                    raise
+                self._failed(route, "send", delay)
+                self._record(envelope["id"], route, "unavailable", started)
+            except ValueError:
+                self._record(envelope["id"], route, "denied", started)
+                raise
         raise OSError("no authorized transport available")
 
     def read_events(self, topic, recipient, trusted):

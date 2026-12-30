@@ -1,6 +1,7 @@
 """Compare Iroh ID discovery and explicit relay hints without exposing identities."""
 import asyncio
 import json
+import re
 import iroh
 
 
@@ -28,7 +29,9 @@ async def main():
                     other.close(0, b"done")
                 print(json.dumps({"mode": label, "status": "connected"}), flush=True)
             except Exception as exc:
-                print(json.dumps({"mode": label, "status": "failed", "error": type(exc).__name__}), flush=True)
+                detail = re.sub(r"[0-9a-fA-F]{32,}", "[redacted]", str(exc))[:240]
+                print(json.dumps({"mode": label, "status": "failed", "error": type(exc).__name__,
+                                  "detail": detail}), flush=True)
             finally:
                 task.cancel()
     finally:

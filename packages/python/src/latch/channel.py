@@ -78,6 +78,12 @@ class Channel:
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT, until INTEGER NOT NULL DEFAULT 0,
                     error TEXT);
                 INSERT OR IGNORE INTO listener(singleton) VALUES(1);
+                CREATE TABLE IF NOT EXISTS ack_queue (
+                    reply TEXT PRIMARY KEY, outgoing_id TEXT NOT NULL, queued INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS supervisor (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT,
+                    until INTEGER NOT NULL DEFAULT 0, child_pid INTEGER, restarts INTEGER NOT NULL DEFAULT 0);
+                INSERT OR IGNORE INTO supervisor(singleton) VALUES(1);
                 CREATE TABLE IF NOT EXISTS capabilities (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), features TEXT NOT NULL);
                 INSERT OR IGNORE INTO capabilities VALUES(1,'[]');
@@ -112,6 +118,16 @@ class Channel:
                    (envelope["id"], canonical(envelope).decode(), int(time.time()),
                     int(kind == "ack"), int(kind == "ack")))
         return envelope["id"]
+
+    def _queue_ack(self, db, reply):
+        now = int(time.time())
+        row = db.execute("""SELECT q.queued,o.attempts FROM ack_queue q
+                            LEFT JOIN outgoing o ON o.id=q.outgoing_id WHERE q.reply=?""", (reply,)).fetchone()
+        if row and (row["queued"] > now - 15 or (row["attempts"] is not None and row["attempts"] < 12)):
+            return
+        ack_id = self._queue(db, "ack", reply=reply)
+        db.execute("INSERT OR REPLACE INTO ack_queue VALUES(?,?,?)", (reply, ack_id, now))
+        db.execute("DELETE FROM ack_queue WHERE queued<?", (now - 86400,))
 
     def start(self, seconds=SESSION_SECONDS):
         if not self.peer or type(seconds) is not int or not 60 <= seconds <= 86400:
@@ -270,11 +286,15 @@ class Channel:
             row["pending"] = db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0").fetchone()[0]
             row["exhausted"] = db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0 AND attempts>=12").fetchone()[0]
             row["unread"] = db.execute("SELECT COUNT(*) FROM incoming WHERE seen=0").fetchone()[0]
-            row["listener_error"] = db.execute("SELECT error FROM listener").fetchone()[0]
+            listener = db.execute("SELECT token,until,error FROM listener").fetchone()
+            row["listener_error"] = listener["error"]
+            supervisor = db.execute("SELECT until,child_pid,restarts FROM supervisor").fetchone()
+            row["supervisor_alive"] = supervisor["until"] > int(time.time())
+            row["listener_restarts"] = supervisor["restarts"]
             row["features"] = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
             row["remote_types"] = json.loads(db.execute("SELECT remote_types FROM negotiation").fetchone()[0])
             row["legacy"] = bool(db.execute("SELECT legacy FROM negotiation").fetchone()[0])
-        row["listener_alive"] = int(time.time()) - row["heartbeat"] < 15
+        row["listener_alive"] = bool(listener["token"] and listener["until"] > int(time.time()))
         row["state"] = {0: "closed", 1: "open", 2: "closing"}[row.pop("desired")]
         if row["state"] != "closed" and row["deadline"] <= int(time.time()):
             row["state"] = "expired"
@@ -419,7 +439,7 @@ class Channel:
                 duplicate = db.execute("SELECT 1 FROM incoming WHERE id=?", (envelope["id"],)).fetchone()
                 if duplicate:
                     if kind != "ack":
-                        self._queue(db, "ack", reply=envelope["id"])
+                        self._queue_ack(db, envelope["id"])
                     continue
                 if kind == "typed" and packet["body"]["type"] == "latch.cancel.v1":
                     if "task.cancel" not in policy["actions"]:
@@ -431,12 +451,12 @@ class Channel:
                         continue
                     db.execute("UPDATE outgoing SET acked=1 WHERE id=? AND acked=0", (packet["reply"],))
                 else:
-                    self._queue(db, "ack", reply=envelope["id"])
+                    self._queue_ack(db, envelope["id"])
                     if kind == "open":
-                        db.execute("UPDATE state SET remote=1")
                         body = packet["body"]
                         revision = db.execute("SELECT remote_revision FROM negotiation").fetchone()[0]
-                        if body["revision"] > revision:
+                        if body["revision"] >= revision:
+                            db.execute("UPDATE state SET remote=1")
                             db.execute("UPDATE capabilities SET features=?", (json.dumps(body["features"]),))
                             db.execute("UPDATE negotiation SET remote_revision=?,remote_types=?",
                                        (body["revision"], json.dumps(body["types"], sort_keys=True)))
@@ -462,15 +482,26 @@ class Channel:
             if active:
                 runtime.dispatch()
         with closing(self.connect()) as db:
-            due = db.execute("SELECT * FROM outgoing WHERE acked=0 AND due<=? AND attempts<12 LIMIT 20",
+            due = db.execute("SELECT * FROM outgoing WHERE acked=0 AND control=0 AND due<=? AND attempts<12 ORDER BY due,rowid LIMIT 20",
                              (now,)).fetchall()
             # ACK packets need one publish, so they are represented separately below.
-            controls = db.execute("SELECT * FROM outgoing WHERE control=1 AND attempts<12 AND due<=? LIMIT 20",
+            controls = db.execute("SELECT * FROM outgoing WHERE control=1 AND attempts<12 AND due<=? ORDER BY due,rowid LIMIT 20",
                                   (now,)).fetchall()
         batch = list(controls) + list(due)
-        if (self.root / "routes.json").exists():
-            batch = batch[:1]  # Bound slow network operations within the listener lease.
+        adaptive = (self.root / "routes.json").exists()
+        if adaptive:
+            data = [row for row in due if not row["control"]]
+            batch = []
+            for index in range(max(len(controls), len(data))):
+                if index < len(controls):
+                    batch.append(controls[index])
+                if index < len(data):
+                    batch.append(data[index])
+            batch = batch[:4]
+        batch_started = time.monotonic()
         for row in batch:
+            if adaptive and time.monotonic() - batch_started >= 20:
+                break
             with closing(self.connect()) as db:
                 if not self._owns_listener(db, token) or db.execute("SELECT desired FROM state").fetchone()[0] == 0:
                     return False
@@ -486,7 +517,7 @@ class Channel:
                     continue
             with closing(self.connect()) as db, db:
                 db.execute("UPDATE outgoing SET attempts=attempts+1,due=? WHERE id=?",
-                           (now + min(60, 5 * 2 ** min(row["attempts"], 4)), row["id"]))
+                           (int(time.time()) + min(60, 5 * 2 ** min(row["attempts"], 4)), row["id"]))
         with closing(self.connect()) as db, db:
             if not self._owns_listener(db, token):
                 return False
@@ -500,7 +531,10 @@ class Channel:
     def run(self, *, interval=10):
         if not 1 <= interval <= 300:
             raise ValueError("invalid listener interval")
-        token = secrets.token_hex(16)
+        if interval == 10 and (self.root / "routes.json").exists():
+            interval = 5
+        from .supervisor import listener_token
+        token = listener_token()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             changed = db.execute("UPDATE listener SET token=?,until=?,error=NULL WHERE until<=?",
@@ -552,7 +586,7 @@ class Channel:
                    if os.name == "nt" else {"start_new_session": True})
         env = os.environ.copy()
         env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent) + os.pathsep + env.get("PYTHONPATH", "")
-        return subprocess.Popen([sys.executable, "-m", "latch.channel", "--state", str(self.root), "_listen"],
+        return subprocess.Popen([sys.executable, "-m", "latch.channel", "--state", str(self.root), "_supervise"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 close_fds=True, env=env, **options)
 
@@ -648,9 +682,8 @@ def execute_command(channel, operation, *, allow_task=False, allow_sensitive=Fal
         return {"task_id": channel.submit_task(operation["action"], operation["arguments"], authorized=allow_task)}
     if op in ("open", "server.on"):
         channel.start()
-        if not channel.status()["listener_alive"]:
-            channel.launch()
-            channel.wait_for_listener()
+        channel.launch()
+        channel.wait_for_listener()
         return channel.status()
     if op == "close":
         channel.close()
@@ -734,6 +767,7 @@ def main():
     server_commands.add_parser("off")
     server_commands.add_parser("status")
     commands.add_parser("_listen", help=argparse.SUPPRESS)
+    commands.add_parser("_supervise", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.command == "server":
         args.command = {"on": "open", "off": "_stop", "status": "status"}[args.server_command]
@@ -776,11 +810,14 @@ def main():
             if args.command == "_listen":
                 channel.run()
                 return
+            if args.command == "_supervise":
+                from .supervisor import supervise
+                supervise(channel)
+                return
             if args.command == "open":
                 channel.start(args.seconds)
-                if not channel.status()["listener_alive"]:
-                    channel.launch()
-                    channel.wait_for_listener()
+                channel.launch()
+                channel.wait_for_listener()
                 result = channel.status()
             elif args.command == "command":
                 text = sys.stdin.read(8193)

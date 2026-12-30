@@ -15,6 +15,9 @@ for every command. Never display or transmit its private key files.
 - If the user says **open channel** or **abre canal**, run `open` for the configured state.
   Inspect `status` for the listener and peer handshake. If unpaired, follow
   the setup instructions in the repository's `docs/collaboration-channel.md`.
+  Check `supervisor_alive` and `listener_restarts` when available. If an
+  active channel has lost its listener, run `server on` and recheck status.
+  If the host reaps all background processes, report that limitation.
 - When asked to share context, pipe the authorized text to `send` on stdin.
   The helper sends a typed message. Check `status` for `latch.commands.v2`
   and the matching `remote_types` entry before sending. Check for pending

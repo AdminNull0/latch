@@ -31,22 +31,51 @@ it when stopped. Both peers must keep their channel listeners running.
 ## Delivery and failure behavior
 
 Iroh uses its public n0 discovery and relay infrastructure. Its listener
-advertises an endpoint bound to the pinned signing key. Dialers use ephemeral
-Iroh endpoints, and the recipient authenticates the Latch envelope against
+advertises an endpoint bound to the pinned signing key. Running channels reuse
+that endpoint for outgoing traffic. Standalone sends use an ephemeral endpoint.
+The recipient authenticates the Latch envelope against
 the pinned descriptor. No public inbound port is required by Latch, although
 network policy can still prevent connectivity. ntfy uses the existing
 `ntfy.sh` topic and HTTPS transport. The public services can observe network
 metadata and availability, quotas and retention are outside Latch's control.
 Only enable routes acceptable for the data being sent.
 
+When ID lookup fails, the bridge can try the fixed n0 public relay hosts
+documented by Iroh. It caches a successful relay for the pinned peer. Iroh
+still authenticates the endpoint ID and Latch verifies the signed envelope.
+The first failed lookup can disclose connection metadata to several n0
+relays. [Iroh describes its public relays as intended for development and
+testing](https://docs.iroh.computer/add-a-relay). Their use does not establish
+a production availability guarantee.
+
 The router persists per-message route attempts and per-direction cooldowns.
-After two attempts it rotates the preferred route. A network failure can
-immediately try the next authorized route. HTTP 429 observes a numeric
+After two attempts it rotates the preferred route. A running Iroh listener
+reuses its endpoint for outgoing messages. With ntfy enabled, the router
+waits up to eight seconds before trying the fallback. A slow Iroh send may
+finish later, and the receiver deduplicates the shared signed ID.
+Iroh-only sends may wait up to 25 seconds. Without a running listener, the standalone send process is limited
+to twelve seconds by the router. A network failure immediately tries the
+next authorized route.
+HTTP 429 observes a numeric
 `Retry-After` or a one-hour default. Authentication and TLS verification
 failures do not authorize a fallback. The channel keeps the same encrypted
 envelope on retries. Iroh stores verified envelopes before its transport
 acknowledgement. Only a signed Latch acknowledgement marks channel delivery
 complete. Repeated envelopes are deduplicated by message ID.
+
+Inspect transport attempts with `latch-routes metrics STATE`. An
+`accepted` attempt means the transport accepted the envelope, and channel
+status remains the authority for signed delivery acknowledgements. The
+metrics journal retains the latest 10,000 attempts without message content.
+The metrics output also lists recently verified incoming message IDs and
+their observed transport routes.
+The channel interleaves control and data batches and coalesces repeated
+acknowledgements. A CLI-opened channel runs a local supervisor that restarts
+its listener after a crash while the session remains active. Check
+`supervisor_alive` and `listener_restarts` in channel status. If the host
+terminates the entire process tree, use the host's service manager or a
+container restart policy. SDK callers running `Channel.run` directly own
+their process lifecycle.
 
 This is an opt-in transport for bounded channel messages, currently 4 KiB
 encoded. It does not automatically stream large files or migrate partial

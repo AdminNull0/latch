@@ -46,6 +46,9 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,expires INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS listener(singleton INTEGER PRIMARY KEY CHECK(singleton=1),token TEXT,until INTEGER NOT NULL DEFAULT 0,error TEXT)',
   'INSERT OR IGNORE INTO listener(singleton) VALUES(1)',
+  'CREATE TABLE IF NOT EXISTS ack_queue(reply TEXT PRIMARY KEY,outgoing_id TEXT NOT NULL,queued INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS supervisor(singleton INTEGER PRIMARY KEY CHECK(singleton=1),token TEXT,until INTEGER NOT NULL DEFAULT 0,child_pid INTEGER,restarts INTEGER NOT NULL DEFAULT 0)',
+  'INSERT OR IGNORE INTO supervisor(singleton) VALUES(1)',
   "CREATE TABLE IF NOT EXISTS capabilities(singleton INTEGER PRIMARY KEY CHECK(singleton=1),features TEXT NOT NULL)",
   "INSERT OR IGNORE INTO capabilities VALUES(1,'[]')",
   "CREATE TABLE IF NOT EXISTS negotiation(singleton INTEGER PRIMARY KEY CHECK(singleton=1),revision INTEGER NOT NULL DEFAULT 0,remote_revision INTEGER NOT NULL DEFAULT 0,advertised TEXT NOT NULL DEFAULT '',remote_types TEXT NOT NULL DEFAULT '{}',legacy INTEGER NOT NULL DEFAULT 0)",
@@ -92,6 +95,13 @@ export class Channel {
   put(db, env, kind) {
     run(db, 'INSERT OR IGNORE INTO outgoing(id,envelope,due,acked,control) VALUES(?,?,?,?,?)',
       env.id, json(env), now(), +(kind === 'ack'), +(kind === 'ack'))
+  }
+  putAck(db, env, reply) {
+    const row = one(db, 'SELECT q.queued,o.attempts FROM ack_queue q LEFT JOIN outgoing o ON o.id=q.outgoing_id WHERE q.reply=?', reply)
+    if (row && (row.queued > now() - 15 || (row.attempts != null && row.attempts < 12))) return
+    this.put(db, env, 'ack')
+    run(db, 'INSERT OR REPLACE INTO ack_queue VALUES(?,?,?)', reply, env.id, now())
+    run(db, 'DELETE FROM ack_queue WHERE queued<?', now() - 86400)
   }
   async prepareAdvertisement(reply = null) {
     const { policy, registry } = loadChannelPolicy(this.root)
@@ -225,7 +235,10 @@ export class Channel {
       row.features = JSON.parse(one(db, 'SELECT features FROM capabilities').features)
       row.remote_types = JSON.parse(negotiation.remote_types)
       row.legacy = !!negotiation.legacy
-      row.listener_alive = now() - row.heartbeat < 15
+      row.listener_alive = !!listener.token && listener.until > now()
+      const supervisor = one(db, 'SELECT until,restarts FROM supervisor')
+      row.supervisor_alive = supervisor.until > now()
+      row.listener_restarts = supervisor.restarts
       row.listener_error = listener.error
       row.state = ['closed', 'open', 'closing'][row.desired]
       if (row.state !== 'closed' && row.deadline <= now()) row.state = 'expired'
@@ -304,7 +317,7 @@ export class Channel {
       } catch { continue }
       const ack = p.kind === 'ack' ? null : await this.prepare('ack', null, env.id)
       const respond = p.kind === 'open' && p.reply === null && this.db(db =>
-        p.body.revision > one(db, 'SELECT remote_revision FROM negotiation').remote_revision &&
+        p.body.revision >= one(db, 'SELECT remote_revision FROM negotiation').remote_revision &&
         !one(db, 'SELECT 1 FROM incoming WHERE id=?', env.id))
       const response = respond ? await this.prepareAdvertisement(env.id) : null
       const accepted = this.db(db => transaction(db, () => {
@@ -322,7 +335,7 @@ export class Channel {
         requireValid(one(db, 'SELECT COUNT(*) AS n FROM events').n < 100000)
         run(db, 'INSERT INTO events VALUES(?,?)', key, env.expires)
         if (one(db, 'SELECT 1 FROM incoming WHERE id=?', env.id)) {
-          if (ack) this.put(db, ack, 'ack')
+          if (ack) this.putAck(db, ack, env.id)
           return false
         }
         if (p.kind === 'typed' && p.body.type === 'latch.cancel.v1') {
@@ -331,8 +344,8 @@ export class Channel {
         }
         if (p.kind === 'ack') run(db, 'UPDATE outgoing SET acked=1 WHERE id=? AND acked=0', p.reply)
         else {
-          this.put(db, ack, 'ack')
-          if (p.kind === 'open' && p.body.revision > n.remote_revision) {
+          this.putAck(db, ack, env.id)
+          if (p.kind === 'open' && p.body.revision >= n.remote_revision) {
             run(db, 'UPDATE state SET remote=1')
             run(db, 'UPDATE capabilities SET features=?', json(p.body.features))
             run(db, 'UPDATE negotiation SET remote_revision=?,remote_types=?', p.body.revision, json(p.body.types))
@@ -340,7 +353,7 @@ export class Channel {
           }
           if (p.kind === 'close') {
             run(db, 'UPDATE outgoing SET acked=2 WHERE acked=0')
-            this.put(db, ack, 'ack')
+            this.putAck(db, ack, env.id)
             run(db, 'UPDATE state SET desired=2,deadline=? WHERE desired=1', t + 60)
           }
         }
@@ -351,13 +364,28 @@ export class Channel {
     }
     if (this.db(db => this.owns(db, token) && one(db, 'SELECT desired FROM state').desired === 1) &&
         lstatExists(join(this.root, 'tasks.sqlite'))) await this.taskRuntime().dispatch()
-    const due = this.db(db => db.prepare('SELECT * FROM outgoing WHERE ((acked=0 AND control=0) OR control=1) AND attempts<12 AND due<=? LIMIT 40').all(t))
-    for (const row of (lstatExists(join(this.root, 'routes.json')) ? due.slice(0, 1) : due)) {
+    const due = this.db(db => [
+      ...db.prepare('SELECT * FROM outgoing WHERE control=1 AND attempts<12 AND due<=? ORDER BY due,rowid LIMIT 20').all(t),
+      ...db.prepare('SELECT * FROM outgoing WHERE acked=0 AND control=0 AND attempts<12 AND due<=? ORDER BY due,rowid LIMIT 20').all(t)])
+    const adaptive = lstatExists(join(this.root, 'routes.json'))
+    let batch = due
+    if (adaptive) {
+      const controls = due.filter(r => r.control), data = due.filter(r => !r.control)
+      batch = []
+      for (let i = 0; i < Math.max(controls.length, data.length); i++) {
+        if (controls[i]) batch.push(controls[i])
+        if (data[i]) batch.push(data[i])
+      }
+      batch = batch.slice(0, 4)
+    }
+    const batchStarted = Date.now()
+    for (const row of batch) {
+      if (adaptive && Date.now() - batchStarted >= 20000) break
       if (!this.db(db => this.owns(db, token) && one(db, 'SELECT desired FROM state').desired !== 0)) return false
       let success = false
       try { await this.transport.publish(this.config.topic, JSON.parse(row.envelope), this.public); success = true } catch { /* Retry. */ }
       this.db(db => run(db, 'UPDATE outgoing SET attempts=?,due=? WHERE id=?',
-        success && row.control ? 12 : row.attempts + 1, t + Math.min(60, 5 * 2 ** Math.min(row.attempts, 4)), row.id))
+        success && row.control ? 12 : row.attempts + 1, now() + Math.min(60, 5 * 2 ** Math.min(row.attempts, 4)), row.id))
     }
     return this.db(db => transaction(db, () => {
       if (!this.owns(db, token)) return false
@@ -370,7 +398,9 @@ export class Channel {
   }
   async run({ interval = 10, signal } = {}) {
     requireValid(Number.isInteger(interval) && interval >= 1 && interval <= 300)
-    const token = randomBytes(16).toString('hex')
+    if (interval === 10 && lstatExists(join(this.root, 'routes.json'))) interval = 5
+    const token = /^[0-9a-f]{32}$/.test(process.env.LATCH_LISTENER_TOKEN || '')
+      ? process.env.LATCH_LISTENER_TOKEN : randomBytes(16).toString('hex')
     const acquired = this.db(db => transaction(db, () =>
       run(db, 'UPDATE listener SET token=?,until=?,error=NULL WHERE until<=?', token, now() + 120, now()).changes))
     if (!acquired) return
