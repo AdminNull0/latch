@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { processAlive } from './process-liveness.js'
 
 const now = () => Math.floor(Date.now() / 1000)
 const one = (db, sql, ...args) => db.prepare(sql).get(...args)
@@ -9,7 +10,18 @@ const token = () => randomBytes(16).toString('hex')
 
 export async function supervise(channel, cli) {
   const owner = token()
-  if (!channel.db(db => run(db, 'UPDATE supervisor SET token=?,until=? WHERE until<=?', owner, now() + 20, now()).changes)) return
+  const acquired = channel.db(db => {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const previous = one(db, 'SELECT until,pid FROM supervisor')
+      if (previous.until > now() && (previous.pid == null || processAlive(previous.pid))) {
+        db.exec('COMMIT'); return false
+      }
+      run(db, 'UPDATE supervisor SET token=?,until=?,pid=?', owner, now() + 20, process.pid)
+      db.exec('COMMIT'); return true
+    } catch (error) { db.exec('ROLLBACK'); throw error }
+  })
+  if (!acquired) return
   let child = null, childToken = null, started = 0
   async function terminate() {
     if (!child || child.exitCode !== null || child.signalCode !== null) return
@@ -21,8 +33,12 @@ export async function supervise(channel, cli) {
     for (;;) {
       const state = channel.db(db => {
         if (!run(db, 'UPDATE supervisor SET until=? WHERE token=?', now() + 20, owner).changes) return null
-        return { ...one(db, 'SELECT desired,deadline FROM state'), ...{
-          listener: one(db, 'SELECT token,until FROM listener') } }
+        let listener = one(db, 'SELECT token,until,pid FROM listener')
+        if (!child && listener.token && listener.pid && !processAlive(listener.pid)) {
+          run(db, 'UPDATE listener SET token=NULL,until=0,pid=NULL WHERE token=?', listener.token)
+          listener = one(db, 'SELECT token,until,pid FROM listener')
+        }
+        return { ...one(db, 'SELECT desired,deadline FROM state'), listener }
       })
       if (!state || !state.desired) return
       if (state.deadline <= now()) {
@@ -34,7 +50,7 @@ export async function supervise(channel, cli) {
         (now() - started > 20 && state.listener.token !== childToken))
       if (exited || stale) {
         await terminate()
-        channel.db(db => run(db, 'UPDATE listener SET token=NULL,until=0 WHERE token=?', childToken))
+        channel.db(db => run(db, 'UPDATE listener SET token=NULL,until=0,pid=NULL WHERE token=?', childToken))
         child = null; childToken = null
       }
       if (!child && state.listener.until <= now()) {
@@ -53,8 +69,8 @@ export async function supervise(channel, cli) {
   } finally {
     await terminate()
     channel.db(db => {
-      if (childToken) run(db, 'UPDATE listener SET token=NULL,until=0 WHERE token=?', childToken)
-      run(db, 'UPDATE supervisor SET token=NULL,until=0,child_pid=NULL WHERE token=?', owner)
+      if (childToken) run(db, 'UPDATE listener SET token=NULL,until=0,pid=NULL WHERE token=?', childToken)
+      run(db, 'UPDATE supervisor SET token=NULL,until=0,child_pid=NULL,pid=NULL WHERE token=?', owner)
     })
   }
 }

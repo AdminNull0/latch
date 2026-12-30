@@ -5,12 +5,13 @@ import { join, resolve } from 'node:path'
 import { createPrivateKey, randomBytes } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Identity } from './identity.js'
-import { createMailDescriptor, verifyMailDescriptor, sealMail, openMail } from './secure-mail.js'
+import { createMailDescriptor, verifyMailDescriptor, verifyMailEnvelope, sealMail, openMail } from './secure-mail.js'
 import { NtfyTransport } from './ntfy.js'
 import { AdaptiveTransport } from './adaptive.js'
 import { parseCommandJson } from './commands.js'
 import { loadChannelPolicy, advertisement, validateAdvertisement, COMMANDS, TASKS, TEXT } from './channel-policy.js'
 import { TaskStore, TaskRuntime } from './task-runtime.js'
+import { processAlive } from './process-liveness.js'
 
 const now = () => Math.floor(Date.now() / 1000)
 const read = path => JSON.parse(readFileSync(path, 'utf8'))
@@ -49,6 +50,7 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS ack_queue(reply TEXT PRIMARY KEY,outgoing_id TEXT NOT NULL,queued INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS supervisor(singleton INTEGER PRIMARY KEY CHECK(singleton=1),token TEXT,until INTEGER NOT NULL DEFAULT 0,child_pid INTEGER,restarts INTEGER NOT NULL DEFAULT 0)',
   'INSERT OR IGNORE INTO supervisor(singleton) VALUES(1)',
+  'CREATE TABLE IF NOT EXISTS delivery_retries(id TEXT PRIMARY KEY, count INTEGER NOT NULL, last INTEGER NOT NULL)',
   "CREATE TABLE IF NOT EXISTS capabilities(singleton INTEGER PRIMARY KEY CHECK(singleton=1),features TEXT NOT NULL)",
   "INSERT OR IGNORE INTO capabilities VALUES(1,'[]')",
   "CREATE TABLE IF NOT EXISTS negotiation(singleton INTEGER PRIMARY KEY CHECK(singleton=1),revision INTEGER NOT NULL DEFAULT 0,remote_revision INTEGER NOT NULL DEFAULT 0,advertised TEXT NOT NULL DEFAULT '',remote_types TEXT NOT NULL DEFAULT '{}',legacy INTEGER NOT NULL DEFAULT 0)",
@@ -75,6 +77,10 @@ export class Channel {
     this.db(db => {
       db.exec(schema)
       transaction(db, () => {
+        for (const table of ['listener', 'supervisor']) {
+          if (!db.prepare('PRAGMA table_info(' + table + ')').all().some(c => c.name === 'pid'))
+            db.exec('ALTER TABLE ' + table + ' ADD COLUMN pid INTEGER')
+        }
         run(db, 'INSERT OR IGNORE INTO state(singleton,session,owner) VALUES(1,?,?)', this.session, this.identity.peerId)
         const row = one(db, 'SELECT session,owner FROM state')
         requireValid(row.session === this.session && row.owner === this.identity.peerId)
@@ -221,9 +227,27 @@ export class Channel {
     this.db(db => transaction(db, () => {
       db.exec('UPDATE state SET desired=0,deadline=0,heartbeat=0,remote=0')
       db.exec('UPDATE outgoing SET acked=2 WHERE acked=0; UPDATE outgoing SET attempts=12 WHERE control=1')
-      db.exec('UPDATE listener SET token=NULL,until=0,error=NULL')
+      db.exec('UPDATE listener SET token=NULL,until=0,error=NULL,pid=NULL')
     }))
     this.cancelDeliveries()
+  }
+  retry(id) {
+    requireValid(uuid(id))
+    return this.db(db => transaction(db, () => {
+      const state = one(db, 'SELECT desired,deadline,opened FROM state')
+      const row = one(db, 'SELECT * FROM outgoing WHERE id=?', id)
+      requireValid(state.desired === 1 && state.deadline > now() && row &&
+        row.acked === 0 && !row.control && row.attempts >= 12)
+      const env = JSON.parse(row.envelope)
+      verifyMailEnvelope(env, this.public)
+      requireValid(env.id === id && env.recipient === this.peer.peer_id && env.created >= state.opened)
+      const previous = one(db, 'SELECT count FROM delivery_retries WHERE id=?', id)
+      requireValid(!previous || previous.count < 3)
+      const count = (previous?.count || 0) + 1
+      run(db, 'INSERT OR REPLACE INTO delivery_retries VALUES(?,?,?)', id, count, now())
+      run(db, 'UPDATE outgoing SET attempts=0,due=? WHERE id=?', now(), id)
+      return { id, receipt: 'pending', manual_retries: count }
+    }))
   }
   status() {
     return this.db(db => {
@@ -235,9 +259,10 @@ export class Channel {
       row.features = JSON.parse(one(db, 'SELECT features FROM capabilities').features)
       row.remote_types = JSON.parse(negotiation.remote_types)
       row.legacy = !!negotiation.legacy
-      row.listener_alive = !!listener.token && listener.until > now()
-      const supervisor = one(db, 'SELECT until,restarts FROM supervisor')
-      row.supervisor_alive = supervisor.until > now()
+      row.listener_alive = !!listener.token && listener.until > now() && processAlive(listener.pid)
+      const supervisor = one(db, 'SELECT until,restarts,pid FROM supervisor')
+      row.supervisor_alive = supervisor.until > now() && processAlive(supervisor.pid)
+      row.heartbeat_age_seconds = row.heartbeat ? Math.max(0, now() - row.heartbeat) : null
       row.listener_restarts = supervisor.restarts
       row.listener_error = listener.error
       row.state = ['closed', 'open', 'closing'][row.desired]
@@ -402,7 +427,7 @@ export class Channel {
     const token = /^[0-9a-f]{32}$/.test(process.env.LATCH_LISTENER_TOKEN || '')
       ? process.env.LATCH_LISTENER_TOKEN : randomBytes(16).toString('hex')
     const acquired = this.db(db => transaction(db, () =>
-      run(db, 'UPDATE listener SET token=?,until=?,error=NULL WHERE until<=?', token, now() + 120, now()).changes))
+      run(db, 'UPDATE listener SET token=?,until=?,error=NULL,pid=? WHERE until<=?', token, now() + 120, process.pid, now()).changes))
     if (!acquired) return
     let delay = interval
     try {
@@ -426,7 +451,7 @@ export class Channel {
       }
     } finally {
       this.transport.close?.()
-      this.db(db => run(db, 'UPDATE listener SET token=NULL,until=0 WHERE token=?', token))
+      this.db(db => run(db, 'UPDATE listener SET token=NULL,until=0,pid=NULL WHERE token=?', token))
     }
   }
 }

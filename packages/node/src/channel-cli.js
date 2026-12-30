@@ -70,7 +70,7 @@ async function main() {
   if (f.help) {
     console.log('latch-channel [--state DIRECTORY] COMMAND\n' +
       'Commands: setup, join, offer, pair, label, open, close, server on|off|status,\n' +
-      'send, send-legacy, compat on|off, inbox, wait, status, command, policy, config')
+      'send, retry ID, send-legacy, compat on|off, inbox, wait, status, command, policy, config')
     return
   }
   const [cmd, arg, extra] = p, seconds = f.seconds ? Number(f.seconds) : 3600
@@ -97,6 +97,7 @@ async function main() {
   if (cmd === 'status' || (cmd === 'server' && arg === 'status')) { write(channel.status()); return }
   if (cmd === 'close') { await channel.close(); if (channel.status().state === 'closing') await launch(channel); write(channel.status()); return }
   if (cmd === 'send') { write({ id: await channel.send(await input()) }); return }
+  if (cmd === 'retry') { write(channel.retry(arg)); return }
   if (cmd === 'send-legacy') { write({ id: await channel.sendLegacy(await input()) }); return }
   if (cmd === 'compat' && ['on', 'off'].includes(arg)) { channel.setLegacy(arg === 'on'); write({ legacy: arg === 'on' }); return }
   if (cmd === 'inbox') { write({ messages: await channel.inbox() }); return }

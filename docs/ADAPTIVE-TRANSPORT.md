@@ -77,6 +77,20 @@ terminates the entire process tree, use the host's service manager or a
 container restart policy. SDK callers running `Channel.run` directly own
 their process lifecycle.
 
+Status checks recorded local process IDs as well as leases and reports
+`heartbeat_age_seconds`. A supervisor can reclaim a dead process's lease.
+These checks are best effort and assume the state directory and processes
+share a PID namespace. PID reuse or restricted process visibility can make
+the result inconclusive. Restart older listeners after upgrading to populate
+the process IDs. Keep checking heartbeat age during long-running operations.
+
+After the automatic attempt budget is exhausted, an operator can run
+`latch-channel --state STATE retry MESSAGE_ID` to retry the same signed
+envelope. This requires an active session and an unexpired, unacknowledged
+envelope for the pinned peer. Up to three manual retry cycles are allowed.
+The ID and expiry do not change, so receiver deduplication remains effective.
+Expired or cancelled envelopes cannot be retried.
+
 This is an opt-in transport for bounded channel messages, currently 4 KiB
 encoded. It does not automatically stream large files or migrate partial
 byte ranges between transports. Delivery can still exhaust the channel's

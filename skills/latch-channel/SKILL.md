@@ -15,13 +15,17 @@ for every command. Never display or transmit its private key files.
 - If the user says **open channel** or **abre canal**, run `open` for the configured state.
   Inspect `status` for the listener and peer handshake. If unpaired, follow
   the setup instructions in the repository's `docs/collaboration-channel.md`.
-  Check `supervisor_alive` and `listener_restarts` when available. If an
+  Check `supervisor_alive`, `listener_restarts` and `heartbeat_age_seconds`
+  when available. Process checks are local and best effort. If an
   active channel has lost its listener, run `server on` and recheck status.
   If the host reaps all background processes, report that limitation.
 - When asked to share context, pipe the authorized text to `send` on stdin.
   The helper sends a typed message. Check `status` for `latch.commands.v2`
   and the matching `remote_types` entry before sending. Check for pending
   acknowledgements when delivery matters.
+- If a specific message is exhausted, report its ID and status. With explicit
+  user authorization, use `retry MESSAGE_ID` to retry the same unexpired
+  envelope. Do not create a new message or retry automatically.
 - Check `inbox` at relevant task boundaries. When waiting for a peer, use
   `wait --seconds 30` and repeat only while the collaboration is active.
   During an authorized collaboration, share relevant progress and context
@@ -65,7 +69,7 @@ state directory. Both runtimes share the state format.
 Commands include `setup --label NAME`, `join --label NAME --offer FILE
 --expected-peer-id ID`, `pair --offer FILE --expected-peer-id ID`,
 `offer --output NEW_FILE`, `open`, `server on`, `server off`, `server status`,
-`send`, `inbox`, `wait`, `status`,
+`send`, `retry MESSAGE_ID`, `inbox`, `wait`, `status`,
 `label NAME` and `close`.
 
 The background listener transports messages while the host permits it to run.

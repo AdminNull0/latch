@@ -21,8 +21,9 @@ from .commands import parse_command, expand_macro, _json
 from .command_policy import load_policy, validate_policy, LOCAL_ACTIONS
 from .negotiation import COMMANDS, TASKS, TEXT, advertisement, validate_advertisement
 from .ntfy_transport import NtfyTransport
+from .process_liveness import process_alive
 from .secure_mail import (_box_key, _new_file, _private_database, canonical, descriptor,
-                          open_envelope, seal, verify_descriptor)
+                          open_envelope, seal, verify_descriptor, verify_envelope)
 
 MAX_TEXT = 2000
 SESSION_SECONDS = 3600
@@ -80,6 +81,8 @@ class Channel:
                 INSERT OR IGNORE INTO listener(singleton) VALUES(1);
                 CREATE TABLE IF NOT EXISTS ack_queue (
                     reply TEXT PRIMARY KEY, outgoing_id TEXT NOT NULL, queued INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS delivery_retries (
+                    id TEXT PRIMARY KEY, count INTEGER NOT NULL, last INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS supervisor (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT,
                     until INTEGER NOT NULL DEFAULT 0, child_pid INTEGER, restarts INTEGER NOT NULL DEFAULT 0);
@@ -94,6 +97,10 @@ class Channel:
                     legacy INTEGER NOT NULL DEFAULT 0);
                 INSERT OR IGNORE INTO negotiation(singleton) VALUES(1);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            for table in ("listener", "supervisor"):
+                if "pid" not in {column[1] for column in db.execute("PRAGMA table_info(" + table + ")")}:
+                    db.execute("ALTER TABLE " + table + " ADD COLUMN pid INTEGER")
             db.execute("INSERT OR IGNORE INTO state(singleton,session,owner) VALUES(1,?,?)",
                        (self.session, self.identity.peer_id))
             row = db.execute("SELECT session,owner FROM state").fetchone()
@@ -273,8 +280,32 @@ class Channel:
             db.execute("UPDATE state SET desired=0,deadline=0,heartbeat=0,remote=0")
             db.execute("UPDATE outgoing SET acked=2 WHERE acked=0")
             db.execute("UPDATE outgoing SET attempts=12 WHERE control=1")
-            db.execute("UPDATE listener SET token=NULL,until=0,error=NULL")
+            db.execute("UPDATE listener SET token=NULL,until=0,error=NULL,pid=NULL")
         self.cancel_task_delivery()
+
+    def retry(self, message_id):
+        """Explicitly retry an exhausted, unexpired envelope without changing its ID."""
+        _uuid(message_id)
+        now = int(time.time())
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            state = db.execute("SELECT desired,deadline,opened FROM state").fetchone()
+            row = db.execute("SELECT * FROM outgoing WHERE id=?", (message_id,)).fetchone()
+            if (state["desired"] != 1 or state["deadline"] <= now or not row
+                    or row["acked"] != 0 or row["control"] or row["attempts"] < 12):
+                raise ValueError("message is not eligible for retry")
+            envelope = json.loads(row["envelope"])
+            verify_envelope(envelope, self.public, now=now)
+            if (envelope["id"] != message_id or envelope["recipient"] != self.peer["peer_id"]
+                    or envelope["created"] < state["opened"]):
+                raise ValueError("message does not belong to the active session")
+            previous = db.execute("SELECT count FROM delivery_retries WHERE id=?", (message_id,)).fetchone()
+            if previous and previous[0] >= 3:
+                raise ValueError("manual retry limit reached")
+            count = (previous[0] if previous else 0) + 1
+            db.execute("INSERT OR REPLACE INTO delivery_retries VALUES(?,?,?)", (message_id, count, now))
+            db.execute("UPDATE outgoing SET attempts=0,due=? WHERE id=?", (now, message_id))
+        return {"id": message_id, "receipt": "pending", "manual_retries": count}
 
     @staticmethod
     def _owns_listener(db, token):
@@ -286,15 +317,16 @@ class Channel:
             row["pending"] = db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0").fetchone()[0]
             row["exhausted"] = db.execute("SELECT COUNT(*) FROM outgoing WHERE acked=0 AND attempts>=12").fetchone()[0]
             row["unread"] = db.execute("SELECT COUNT(*) FROM incoming WHERE seen=0").fetchone()[0]
-            listener = db.execute("SELECT token,until,error FROM listener").fetchone()
+            listener = db.execute("SELECT token,until,error,pid FROM listener").fetchone()
             row["listener_error"] = listener["error"]
-            supervisor = db.execute("SELECT until,child_pid,restarts FROM supervisor").fetchone()
-            row["supervisor_alive"] = supervisor["until"] > int(time.time())
+            supervisor = db.execute("SELECT until,child_pid,restarts,pid FROM supervisor").fetchone()
+            row["supervisor_alive"] = supervisor["until"] > int(time.time()) and process_alive(supervisor["pid"])
             row["listener_restarts"] = supervisor["restarts"]
             row["features"] = json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0])
             row["remote_types"] = json.loads(db.execute("SELECT remote_types FROM negotiation").fetchone()[0])
             row["legacy"] = bool(db.execute("SELECT legacy FROM negotiation").fetchone()[0])
-        row["listener_alive"] = bool(listener["token"] and listener["until"] > int(time.time()))
+        row["heartbeat_age_seconds"] = max(0, int(time.time()) - row["heartbeat"]) if row["heartbeat"] else None
+        row["listener_alive"] = bool(listener["token"] and listener["until"] > int(time.time()) and process_alive(listener["pid"]))
         row["state"] = {0: "closed", 1: "open", 2: "closing"}[row.pop("desired")]
         if row["state"] != "closed" and row["deadline"] <= int(time.time()):
             row["state"] = "expired"
@@ -537,8 +569,8 @@ class Channel:
         token = listener_token()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            changed = db.execute("UPDATE listener SET token=?,until=?,error=NULL WHERE until<=?",
-                                 (token, int(time.time()) + 120, int(time.time()))).rowcount
+            changed = db.execute("UPDATE listener SET token=?,until=?,error=NULL,pid=? WHERE until<=?",
+                                 (token, int(time.time()) + 120, os.getpid(), int(time.time()))).rowcount
             if not changed:
                 return
         delay = interval
@@ -579,7 +611,7 @@ class Channel:
             if hasattr(self.transport, "close"):
                 self.transport.close()
             with closing(self.connect()) as db, db:
-                db.execute("UPDATE listener SET token=NULL,until=0 WHERE token=?", (token,))
+                db.execute("UPDATE listener SET token=NULL,until=0,pid=NULL WHERE token=?", (token,))
 
     def launch(self):
         options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -736,6 +768,8 @@ def main():
     sub = commands.add_parser("open")
     sub.add_argument("--seconds", type=int, default=SESSION_SECONDS)
     commands.add_parser("send", help="Read a structured message from stdin")
+    sub = commands.add_parser("retry", help="Retry an exhausted unexpired envelope with the same ID")
+    sub.add_argument("id")
     commands.add_parser("send-legacy", help="Send raw text only when compatibility is negotiated")
     sub = commands.add_parser("compat", help="Configure explicit legacy text compatibility")
     sub.add_argument("mode", choices=("on", "off"))
@@ -844,6 +878,8 @@ def main():
                 result = channel.status()
             elif args.command == "send":
                 result = {"id": channel.send(sys.stdin.read(MAX_TEXT + 1))}
+            elif args.command == "retry":
+                result = channel.retry(args.id)
             elif args.command == "send-legacy":
                 result = {"id": channel.send_legacy(sys.stdin.read(MAX_TEXT + 1))}
             elif args.command == "compat":
