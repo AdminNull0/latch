@@ -1,0 +1,50 @@
+x-sync: &sync
+  image: syncthing/syncthing:latest@sha256:49a99e4b6c1304ecd7b726a0fc04c6481a51aa47b5b1cecfb7b595f2ef4f9078
+  entrypoint: [/bin/syncthing, serve, --home=/state, --no-browser, --no-restart, --no-upgrade, --no-port-probing, "--gui-address=http://0.0.0.0:8384", "--gui-apikey=${ST_KEY}"]
+  user: "10001:10001"
+  tmpfs: ["/state:uid=10001,gid=10001,size=128m"]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 512m
+services:
+  init:
+    image: latch-public-probe:local
+    entrypoint: [python, -c, "import os; os.chown('/a',10001,10001); os.chown('/b',10001,10001)"]
+    user: "0:0"
+    volumes: [a-data:/a, b-data:/b]
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+  a:
+    <<: *sync
+    volumes: [a-data:/sync]
+    networks: [a-net]
+  b:
+    <<: *sync
+    volumes: [b-data:/sync]
+    networks: [b-net]
+  probe:
+    image: latch-public-probe:local
+    entrypoint: [python, /probe/syncthing_probe.py]
+    environment:
+      ST_KEY: ${ST_KEY}
+    volumes:
+      - a-data:/a
+      - b-data:/b
+      - ./syncthing_probe.py:/probe/syncthing_probe.py:ro
+    networks: [a-net, b-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      a:
+        condition: service_started
+      b:
+        condition: service_started
+networks:
+  a-net: {}
+  b-net: {}
+volumes:
+  a-data: {}
+  b-data: {}

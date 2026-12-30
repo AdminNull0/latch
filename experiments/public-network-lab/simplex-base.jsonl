@@ -1,0 +1,4 @@
+{"mode": "simplex-public", "phase": "connected"}
+{"bytes": 1, "mode": "simplex-public", "seconds": 1.5531, "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881", "status": "verified"}
+{"bytes": 1024, "mode": "simplex-public", "seconds": 2.0754, "sha256": "49abd65bbf7f7e40c7055093ed2e3fd75f2f602f2c5fcf955c213e3135eb03f7", "status": "verified"}
+{"detail": "simplex_command_rejected", "error": "RuntimeError", "mode": "simplex-public", "status": "failed"}

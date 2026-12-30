@@ -1,0 +1,2 @@
+{"mode": "simplex-public", "phase": "connected"}
+{"detail": "simplex_command_rejected:errorStore,largeMsg", "error": "RuntimeError", "mode": "simplex-public", "status": "failed"}

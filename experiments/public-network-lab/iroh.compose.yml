@@ -1,0 +1,34 @@
+services:
+  receiver:
+    image: latch-transport-lab:local
+    entrypoint: [python, /probe/iroh_probe.py]
+    command: [receiver]
+    environment:
+      PYTHONPATH: /lab
+    volumes:
+      - exchange:/exchange
+      - ./iroh_probe.py:/probe/iroh_probe.py:ro
+    networks: [receiver-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  sender:
+    image: latch-transport-lab:local
+    entrypoint: [python, /probe/iroh_probe.py]
+    command: [sender]
+    environment:
+      PYTHONPATH: /lab
+      SIZES: ${SIZES:-1,1024,131072,1048576}
+      ROUNDS: ${ROUNDS:-1}
+    volumes:
+      - exchange:/exchange
+      - ./iroh_probe.py:/probe/iroh_probe.py:ro
+    networks: [sender-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+networks:
+  receiver-net: {}
+  sender-net: {}
+volumes:
+  exchange: {}

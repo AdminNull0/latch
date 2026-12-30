@@ -1,0 +1,10 @@
+{
+  "name": "latch-public-network-probes",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "hyperswarm": "4.17.2",
+    "nostr-tools": "2.27.0",
+    "ws": "8.23.4"
+  }
+}

@@ -1,0 +1,20 @@
+{"bytes": 1, "connect_ms": 801.382, "mib_per_second": 0.0, "mode": "webrtc", "round": 1, "seconds": 0.003401, "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d", "status": "verified"}
+{"mode": "webrtc", "role": "receiver", "status": "completed"}
+{"bytes": 1, "connect_ms": 801.382, "mib_per_second": 0.0, "mode": "webrtc", "round": 2, "seconds": 0.002527, "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d", "status": "verified"}
+{"bytes": 1, "connect_ms": 801.382, "mib_per_second": 0.0, "mode": "webrtc", "round": 3, "seconds": 0.002301, "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d", "status": "verified"}
+{"bytes": 1024, "connect_ms": 801.382, "mib_per_second": 0.619, "mode": "webrtc", "round": 1, "seconds": 0.001578, "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9", "status": "verified"}
+{"bytes": 1024, "connect_ms": 801.382, "mib_per_second": 0.619, "mode": "webrtc", "round": 2, "seconds": 0.001577, "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9", "status": "verified"}
+{"bytes": 1024, "connect_ms": 801.382, "mib_per_second": 0.708, "mode": "webrtc", "round": 3, "seconds": 0.001379, "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9", "status": "verified"}
+{"bytes": 131072, "connect_ms": 801.382, "mib_per_second": 7.298, "mode": "webrtc", "round": 1, "seconds": 0.017128, "sha256": "59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850", "status": "verified"}
+{"bytes": 131072, "connect_ms": 801.382, "mib_per_second": 7.614, "mode": "webrtc", "round": 2, "seconds": 0.016418, "sha256": "59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850", "status": "verified"}
+{"bytes": 131072, "connect_ms": 801.382, "mib_per_second": 8.997, "mode": "webrtc", "round": 3, "seconds": 0.013894, "sha256": "59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850", "status": "verified"}
+{"bytes": 1048576, "connect_ms": 801.382, "mib_per_second": 4.696, "mode": "webrtc", "round": 1, "seconds": 0.21296, "sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83", "status": "verified"}
+{"bytes": 1048576, "connect_ms": 801.382, "mib_per_second": 10.332, "mode": "webrtc", "round": 2, "seconds": 0.096791, "sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83", "status": "verified"}
+{"bytes": 1048576, "connect_ms": 801.382, "mib_per_second": 12.349, "mode": "webrtc", "round": 3, "seconds": 0.080977, "sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83", "status": "verified"}
+{"bytes": 10485760, "connect_ms": 801.382, "mib_per_second": 10.905, "mode": "webrtc", "round": 1, "seconds": 0.916992, "sha256": "aecf3c2ab8aca74852bca07b54136cecb3fdafdc35540068ed952c0b89538e0d", "status": "verified"}
+{"bytes": 10485760, "connect_ms": 801.382, "mib_per_second": 10.762, "mode": "webrtc", "round": 2, "seconds": 0.92923, "sha256": "aecf3c2ab8aca74852bca07b54136cecb3fdafdc35540068ed952c0b89538e0d", "status": "verified"}
+{"bytes": 10485760, "connect_ms": 801.382, "mib_per_second": 10.574, "mode": "webrtc", "round": 3, "seconds": 0.945746, "sha256": "aecf3c2ab8aca74852bca07b54136cecb3fdafdc35540068ed952c0b89538e0d", "status": "verified"}
+{"bytes": 104857600, "connect_ms": 801.382, "mib_per_second": 10.891, "mode": "webrtc", "round": 1, "seconds": 9.181942, "sha256": "4cbf988462cc3ba2e10e3aae9f5268546aa79016359fb45be7dd199c073125c0", "status": "verified"}
+{"bytes": 104857600, "connect_ms": 801.382, "mib_per_second": 9.426, "mode": "webrtc", "round": 2, "seconds": 10.609246, "sha256": "4cbf988462cc3ba2e10e3aae9f5268546aa79016359fb45be7dd199c073125c0", "status": "verified"}
+{"bytes": 104857600, "connect_ms": 801.382, "mib_per_second": 9.976, "mode": "webrtc", "round": 3, "seconds": 10.024047, "sha256": "4cbf988462cc3ba2e10e3aae9f5268546aa79016359fb45be7dd199c073125c0", "status": "verified"}
+{"mode": "webrtc", "role": "sender", "status": "completed"}

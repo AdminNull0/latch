@@ -1,0 +1,4 @@
+{"mode": "tor-onion-public", "phase": "connected", "seconds": 12.0032}
+{"bytes": 1024, "mode": "tor-onion-public", "seconds": 9.8915, "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9", "status": "verified"}
+{"bytes": 131072, "mode": "tor-onion-public", "seconds": 2.1403, "sha256": "59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850", "status": "verified"}
+{"bytes": 1048576, "mode": "tor-onion-public", "seconds": 5.1304, "sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83", "status": "verified"}

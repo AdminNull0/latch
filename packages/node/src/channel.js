@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { Identity } from './identity.js'
 import { createMailDescriptor, verifyMailDescriptor, sealMail, openMail } from './secure-mail.js'
 import { NtfyTransport } from './ntfy.js'
+import { AdaptiveTransport } from './adaptive.js'
 import { parseCommandJson } from './commands.js'
 import { loadChannelPolicy, advertisement, validateAdvertisement, COMMANDS, TASKS, TEXT } from './channel-policy.js'
 import { TaskStore, TaskRuntime } from './task-runtime.js'
@@ -52,7 +53,7 @@ const schema = [
 ].join(';')
 
 export class Channel {
-  constructor(directory, { transport = new NtfyTransport(), handlers = {} } = {}) {
+  constructor(directory, { transport, handlers = {} } = {}) {
     this.root = resolve(directory)
     this.identity = Identity.load(join(this.root, 'identity.json'))
     this.box = loadBox(join(this.root, 'box.json'))
@@ -62,8 +63,9 @@ export class Channel {
       Buffer.byteLength(this.config.label) >= 1 && Buffer.byteLength(this.config.label) <= 80)
     this.session = this.config.session
     this.peer = verifyMailDescriptor(read(join(this.root, 'peer.json')), this.config.peer_id)
-    this.transport = transport
-    transport.url(this.config.topic)
+    this.transport = transport ?? (lstatExists(join(this.root, 'routes.json'))
+      ? new AdaptiveTransport(this.root) : new NtfyTransport())
+    this.transport.url(this.config.topic)
     this.handlers = handlers
     this.dbpath = join(this.root, 'channel.sqlite')
     privateFile(this.dbpath)
@@ -350,7 +352,7 @@ export class Channel {
     if (this.db(db => this.owns(db, token) && one(db, 'SELECT desired FROM state').desired === 1) &&
         lstatExists(join(this.root, 'tasks.sqlite'))) await this.taskRuntime().dispatch()
     const due = this.db(db => db.prepare('SELECT * FROM outgoing WHERE ((acked=0 AND control=0) OR control=1) AND attempts<12 AND due<=? LIMIT 40').all(t))
-    for (const row of due) {
+    for (const row of (lstatExists(join(this.root, 'routes.json')) ? due.slice(0, 1) : due)) {
       if (!this.db(db => this.owns(db, token) && one(db, 'SELECT desired FROM state').desired !== 0)) return false
       let success = false
       try { await this.transport.publish(this.config.topic, JSON.parse(row.envelope), this.public); success = true } catch { /* Retry. */ }
@@ -375,6 +377,7 @@ export class Channel {
     let delay = interval
     try {
       while (!signal?.aborted) {
+        this.transport.start?.()
         if (!this.db(db => run(db, 'UPDATE listener SET until=? WHERE token=?', now() + 120, token).changes)) return
         try {
           if (!await this.tick(token)) return
@@ -391,7 +394,10 @@ export class Channel {
               one(db, 'SELECT deadline FROM state').deadline > now())) break
         }
       }
-    } finally { this.db(db => run(db, 'UPDATE listener SET token=NULL,until=0 WHERE token=?', token)) }
+    } finally {
+      this.transport.close?.()
+      this.db(db => run(db, 'UPDATE listener SET token=NULL,until=0 WHERE token=?', token))
+    }
   }
 }
 function lstatExists(path) {

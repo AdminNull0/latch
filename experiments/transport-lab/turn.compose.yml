@@ -1,0 +1,27 @@
+services:
+  receiver:
+    environment:
+      TURN_PASSWORD: ${TURN_PASSWORD:?Set a temporary TURN password}
+  sender:
+    environment:
+      TURN_PASSWORD: ${TURN_PASSWORD:?Set a temporary TURN password}
+  turn:
+    image: coturn/coturn:4.6.3
+    entrypoint: [turnserver]
+    command:
+      - -n
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --fingerprint
+      - --lt-cred-mech
+      - --realm=latch-lab
+      - --user=lab:${TURN_PASSWORD:?Set a temporary TURN password}
+      - --min-port=49160
+      - --max-port=49260
+      - --log-file=stdout
+      - --pidfile=/tmp/turnserver.pid
+    networks: [lab]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]

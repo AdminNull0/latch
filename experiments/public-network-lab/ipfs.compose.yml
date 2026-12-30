@@ -1,0 +1,35 @@
+x-kubo: &kubo
+  image: ipfs/kubo:v0.43.1@sha256:b293923d66e490e70ced64df42ea7a6cf7eac2740e3fb29101df18070fa7be48
+  user: "1000:1000"
+  entrypoint: [/bin/sh, -ec]
+  command:
+    - >-
+      ipfs init --profile=server >/dev/null &&
+      ipfs config Addresses.API /ip4/0.0.0.0/tcp/5001 &&
+      ipfs config Addresses.Gateway /ip4/127.0.0.1/tcp/8080 &&
+      exec ipfs daemon --migrate=false --routing=dhtclient
+  tmpfs:
+    - /data/ipfs:uid=1000,gid=1000,size=256m
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 512m
+services:
+  a:
+    <<: *kubo
+    networks: [a-net]
+  b:
+    <<: *kubo
+    networks: [b-net]
+  probe:
+    image: latch-public-probe:local
+    entrypoint: [python, /probe/ipfs_probe.py]
+    volumes:
+      - ./ipfs_probe.py:/probe/ipfs_probe.py:ro
+    networks: [a-net, b-net]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+networks:
+  a-net: {}
+  b-net: {}

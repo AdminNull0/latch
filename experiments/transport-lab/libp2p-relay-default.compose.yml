@@ -1,0 +1,10 @@
+services:
+  receiver:
+    environment:
+      LIBP2P_RELAY_DEFAULT: "1"
+  sender:
+    environment:
+      LIBP2P_RELAY_DEFAULT: "1"
+  relay:
+    environment:
+      LIBP2P_RELAY_DEFAULT: "1"

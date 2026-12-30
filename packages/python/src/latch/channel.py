@@ -50,6 +50,9 @@ class Channel:
         self.peer = None
         if (self.root / "peer.json").exists():
             self.peer = verify_descriptor(_read(self.root / "peer.json"), self.config["peer_id"])
+        if transport is None and (self.root / "routes.json").exists():
+            from .adaptive import AdaptiveTransport
+            transport = AdaptiveTransport(self.root)
         self.transport = transport or NtfyTransport()
         self.transport._url(self.config["topic"])
         self.session = _uuid(self.config["session"])
@@ -464,7 +467,10 @@ class Channel:
             # ACK packets need one publish, so they are represented separately below.
             controls = db.execute("SELECT * FROM outgoing WHERE control=1 AND attempts<12 AND due<=? LIMIT 20",
                                   (now,)).fetchall()
-        for row in list(controls) + list(due):
+        batch = list(controls) + list(due)
+        if (self.root / "routes.json").exists():
+            batch = batch[:1]  # Bound slow network operations within the listener lease.
+        for row in batch:
             with closing(self.connect()) as db:
                 if not self._owns_listener(db, token) or db.execute("SELECT desired FROM state").fetchone()[0] == 0:
                     return False
@@ -504,6 +510,8 @@ class Channel:
         delay = interval
         try:
             while True:
+                if hasattr(self.transport, "start"):
+                    self.transport.start()
                 with closing(self.connect()) as db, db:
                     changed = db.execute("UPDATE listener SET until=? WHERE token=?",
                                          (int(time.time()) + 120, token)).rowcount
@@ -534,6 +542,8 @@ class Channel:
                     if current["desired"] != previous or current["deadline"] <= int(time.time()):
                         break
         finally:
+            if hasattr(self.transport, "close"):
+                self.transport.close()
             with closing(self.connect()) as db, db:
                 db.execute("UPDATE listener SET token=NULL,until=0 WHERE token=?", (token,))
 

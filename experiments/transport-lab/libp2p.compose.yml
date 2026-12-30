@@ -1,0 +1,5 @@
+services:
+  receiver:
+    image: latch-transport-node:local
+  sender:
+    image: latch-transport-node:local

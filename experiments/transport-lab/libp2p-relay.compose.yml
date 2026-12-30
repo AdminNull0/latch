@@ -1,0 +1,17 @@
+services:
+  receiver:
+    environment:
+      LIBP2P_RELAY: "1"
+  sender:
+    environment:
+      LIBP2P_RELAY: "1"
+  relay:
+    image: latch-transport-node:local
+    command: [relay]
+    environment:
+      LIBP2P_RELAY: "1"
+    volumes: [exchange:/exchange]
+    networks: [lab]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

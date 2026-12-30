@@ -1,0 +1,4 @@
+{"mode": "wormhole-public", "phase": "connected", "seconds": 1.3167}
+{"bytes": 1, "mode": "wormhole-public", "seconds": 0.4196, "sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d", "status": "verified"}
+{"bytes": 1024, "mode": "wormhole-public", "seconds": 0.4805, "sha256": "785b0751fc2c53dc14a4ce3d800e69ef9ce1009eb327ccf458afe09c242c26c9", "status": "verified"}
+{"bytes": 16384, "mode": "wormhole-public", "seconds": 0.7639, "sha256": "a1f259d4365ed4320c377ce26f5c8c56dcdc9a89e7b641bfd8eabfbbeac86654", "status": "verified"}

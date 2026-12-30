@@ -24,6 +24,7 @@ dev = ["pytest>=8"]
 quic = ["aioquic>=1.2,<2"]
 ice = ["aioice>=0.10,<1"]
 secure-mail = ["cryptography>=47,<52"]
+iroh = ["iroh==2.0.0", "cryptography>=47,<52"]
 
 [project.scripts]
 latch = "latch.cli:main"
@@ -36,6 +37,7 @@ latch-stun = "latch.stun:main"
 latch-secure-mail = "latch.secure_mail:main"
 latch-task = "latch.task_cli:main"
 latch-channel = "latch.channel:main"
+latch-routes = "latch.adaptive_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

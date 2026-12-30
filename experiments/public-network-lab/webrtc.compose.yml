@@ -1,0 +1,26 @@
+x-peer: &peer
+  image: latch-transport-lab:local
+  entrypoint: [python, /probe/webrtc_probe.py]
+  environment:
+    PYTHONPATH: /lab
+    PROBE_TOPIC: ${PROBE_TOPIC}
+    PROBE_KEY: ${PROBE_KEY}
+    SIZES: 1,1024,131072,1048576
+    ROUNDS: 1
+  volumes:
+    - ./webrtc_probe.py:/probe/webrtc_probe.py:ro
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+services:
+  receiver:
+    <<: *peer
+    command: [receiver]
+    networks: [receiver-net]
+  sender:
+    <<: *peer
+    command: [sender]
+    networks: [sender-net]
+networks:
+  receiver-net: {}
+  sender-net: {}

@@ -1,0 +1,4 @@
+# Plain HTTP is restricted to the isolated Docker benchmark networks.
+http_bind_addr = "0.0.0.0:3340"
+enable_metrics = false
+enable_quic_addr_discovery = false

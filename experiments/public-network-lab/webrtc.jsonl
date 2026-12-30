@@ -1,0 +1,2 @@
+{"error": "HTTPError", "mode": "webrtc-public-stun-ntfy", "role": "sender", "status": "failed"}
+{"error": "HTTPError", "mode": "webrtc-public-stun-ntfy", "role": "receiver", "status": "failed"}

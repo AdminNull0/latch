@@ -1,5 +1,8 @@
 # Latch
 
+See [Adaptive channel transport](docs/ADAPTIVE-TRANSPORT.md) for opt-in
+Iroh and ntfy routing, setup, limits and Docker verification.
+
 Python and Node task APIs and the `latch-task` CLI are documented in
 [Agent-to-agent tasks](docs/a2a-tasks.md). Run
 `./docker/test-ntfy.ps1 -A2A` for the isolated interoperability test.

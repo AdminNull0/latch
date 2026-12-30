@@ -1,0 +1,12 @@
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl python3 python3-websockets libgmp10 libnuma1 libssl3t64 zlib1g \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fL --retry 2 -o /usr/local/bin/simplex-chat \
+    https://github.com/simplex-chat/simplex-chat/releases/download/v7.1.10/simplex-chat-ubuntu-24_04-x86_64 \
+    && echo 'bbfb8b691ecc2ccbe08fa262a70490634635816f1183aaa19ad44a8450e7b9ee  /usr/local/bin/simplex-chat' | sha256sum -c - \
+    && chmod 755 /usr/local/bin/simplex-chat
+COPY experiments/public-network-lab/simplex_probe.py /lab/simplex_probe.py
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+USER 10001:10001
+ENTRYPOINT ["python3", "/lab/simplex_probe.py"]

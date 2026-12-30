@@ -1,0 +1,2 @@
+{"mode":"nostr-public","relay":"wss://relay.damus.io","status":"failed","detail":"Client network socket disconnected before secure TLS connection was established"}
+{"mode":"nostr-public","relay":"wss://nos.lol","status":"verified","seconds":1.1417}
