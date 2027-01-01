@@ -26,6 +26,7 @@ ice = ["aioice>=0.10,<1"]
 secure-mail = ["cryptography>=47,<52"]
 iroh = ["iroh==2.0.0", "cryptography>=47,<52"]
 ratchet = ["vodozemac==0.10.0", "cryptography>=47,<52"]
+security-test = ["hypothesis==6.179.0"]
 
 [project.scripts]
 latch = "latch.cli:main"

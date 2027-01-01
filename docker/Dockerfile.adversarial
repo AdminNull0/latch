@@ -1,0 +1,25 @@
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
+WORKDIR /deps
+COPY packages/node/package.json packages/node/package-lock.json ./
+RUN npm ci --ignore-scripts
+
+FROM binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d AS ntfy
+
+FROM python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=ntfy /usr/bin/ntfy /usr/local/bin/ntfy
+COPY --from=node /deps/node_modules /app/node/node_modules
+WORKDIR /app
+COPY packages/python/pyproject.toml packages/python/README.md packages/python/LICENSE-MIT packages/python/LICENSE-APACHE ./package/
+COPY packages/python/src ./package/src
+RUN python -m pip install --no-cache-dir "./package[dev,ratchet,security-test]" && python -c "import vodozemac, hypothesis"
+COPY packages/node/src /app/node/src
+COPY packages/node/test/mail-interop-probe.mjs /app/node/test/mail-interop-probe.mjs
+COPY packages/python/tests/test_adversarial_security.py ./tests/test_adversarial_security.py
+COPY packages/python/tests/test_secure_mail.py ./tests/test_secure_mail.py
+COPY packages/python/tests/test_stateful_security.py packages/python/tests/test_crash_atomicity.py packages/python/tests/test_security_interop.py ./tests/
+COPY packages/python/tests/test_peer_probe.py ./tests/
+COPY scripts/security_fuzz.py scripts/security_soak.py scripts/ratchet_peer_probe.py ./scripts/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 LATCH_NODE_ROOT=/app/node
+USER 10001:10001
+CMD ["sh", "-c", "python -m pytest -q -p no:cacheprovider tests && python scripts/security_fuzz.py && python scripts/security_soak.py"]

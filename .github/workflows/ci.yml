@@ -16,6 +16,10 @@ jobs:
       - name: Audit Node dependency lockfile
         run: docker run --rm --cap-drop ALL --security-opt no-new-privileges -v "$PWD/packages/node:/work:ro" -w /work node:22-bookworm-slim npm audit --omit=dev --audit-level=low
       - run: docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges latch-local-verify:ci
+      - name: Verify adversarial cryptographic regressions
+        run: |
+          docker build -f docker/Dockerfile.adversarial -t latch-adversarial:ci .
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,mode=1777 latch-adversarial:ci
       - name: Verify local ntfy and Iroh transport integration
         run: docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges latch-local-verify:ci sh docker/transport-smoke.sh
       - name: Verify ICE on an isolated Docker network

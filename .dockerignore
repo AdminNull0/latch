@@ -17,6 +17,14 @@
 **/.pytest_cache
 **/.venv
 **/venv
+**/.venv-*
+**/AGENTS.md
+**/CLAUDE.md
+**/GEMINI.md
+**/.cursorrules
+**/.codex
+**/.agents
+**/.aws
 **/*.egg-info
 docs
 reports
