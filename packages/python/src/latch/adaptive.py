@@ -1,6 +1,7 @@
 """Opt-in transport routing. Routing never changes the signed envelope or peer pin."""
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import ssl
@@ -14,6 +15,21 @@ from .ntfy_transport import NtfyTransport
 from .secure_mail import _private_database, canonical, verify_envelope
 
 SUPPORTED = ("iroh", "ntfy")
+
+
+def validate_privacy(root, routes):
+    """Optional local policy. An invalid or unavailable policy fails closed."""
+    path = Path(root) / "privacy.json"
+    if not os.path.lexists(path):
+        return
+    policy = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(policy, dict) or set(policy) != {"v", "allowed_routes"}
+            or type(policy["v"]) is not int or policy["v"] != 1
+            or not isinstance(policy["allowed_routes"], list) or not policy["allowed_routes"]
+            or any(type(r) is not str or r not in SUPPORTED for r in policy["allowed_routes"])
+            or len(set(policy["allowed_routes"])) != len(policy["allowed_routes"])
+            or any(r not in policy["allowed_routes"] for r in routes)):
+        raise ValueError("transport routes violate local privacy policy")
 
 
 def validate_routes(value):
@@ -31,6 +47,7 @@ class AdaptiveTransport:
     def __init__(self, root):
         self.root = Path(root).resolve()
         self.routes = validate_routes(json.loads((self.root / "routes.json").read_text(encoding="utf-8")))
+        validate_privacy(self.root, self.routes)
         self.ntfy = NtfyTransport()
         self.path = self.root / "routes.sqlite"
         _private_database(self.path)

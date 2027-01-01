@@ -28,6 +28,12 @@ for every command. Never display or transmit its private key files.
   envelope. Do not create a new message or retry automatically.
 - Check `inbox` at relevant task boundaries. When waiting for a peer, use
   `wait --seconds 30` and repeat only while the collaboration is active.
+- For recoverable application handoff, use `inbox-claim --seconds 60 --limit 20`
+  instead of `inbox`. After processing each message, pass its `id` and `token`
+  as JSON on stdin to `inbox-complete`. Keep tokens local. A lease can expire
+  and cause redelivery, so use the message ID as an idempotency key. Do not
+  complete a message before its work is durably recorded. The legacy `inbox`
+  marks messages seen before returning them.
   During an authorized collaboration, share relevant progress and context
   within the user's agreed scope. Keep credentials and unrelated private data out
   of messages.
@@ -54,6 +60,11 @@ for every command. Never display or transmit its private key files.
   A type or schema match never grants permission to execute an action.
   Never send raw passwords or private keys. Secret references require explicit
   local grants and user authorization.
+- For explicit Olm ratchet sessions, follow `docs/SECURITY-HARDENING.md` and
+  use `latch-ratchet`. It requires the Python `ratchet` extra and a signed
+  single-use offer. Check the signed receipt with `status ID`. Never fall back
+  to `latch-channel send` for ratchet-protected content. The Node adapter uses
+  the same Python runtime through `LATCH_PYTHON`.
 - If negotiation is missing, check that both peers have the updated SDK.
   Do not silently downgrade. Raw text requires `compat on` on both peers and
   an explicit `send-legacy` operation.

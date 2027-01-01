@@ -12,7 +12,7 @@ license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE"]
 authors = [{ name = "Null" }]
 dependencies = [
-  "cryptography>=42",
+  "cryptography>=47,<52",
 ]
 
 [project.urls]
@@ -25,6 +25,7 @@ quic = ["aioquic>=1.2,<2"]
 ice = ["aioice>=0.10,<1"]
 secure-mail = ["cryptography>=47,<52"]
 iroh = ["iroh==2.0.0", "cryptography>=47,<52"]
+ratchet = ["vodozemac==0.10.0", "cryptography>=47,<52"]
 
 [project.scripts]
 latch = "latch.cli:main"
@@ -38,6 +39,7 @@ latch-secure-mail = "latch.secure_mail:main"
 latch-task = "latch.task_cli:main"
 latch-channel = "latch.channel:main"
 latch-routes = "latch.adaptive_cli:main"
+latch-ratchet = "latch.ratchet:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

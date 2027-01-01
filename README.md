@@ -126,7 +126,10 @@ Dual **MIT** + **Apache-2.0** (`LICENSE-MIT`, `LICENSE-APACHE`).
 
 ## Security
 
-See `SECURITY.md`. Never commit `identity.json` or seeds.
+See `SECURITY.md`, the [threat model](docs/threat-model.md), the
+[channel hardening guide](docs/SECURITY-HARDENING.md), and the
+[internal security review](docs/SECURITY-REVIEW.md). Never commit
+`identity.json` or seeds.
 
 ## Maintainer
 

@@ -1,4 +1,6 @@
 import pytest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
 
 pytest.importorskip("cryptography.hazmat.primitives.hpke")
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -28,3 +30,29 @@ def test_oversized_envelope_rejected_before_network():
     envelope = seal(a, db, b.peer_id, "x" * 4096)
     with pytest.raises(ValueError, match="exceeds"):
         NtfyTransport().publish("test", envelope, da)
+
+
+@pytest.mark.parametrize("body", [b"[]", b'{"event":"message","topic":"test"}', b"[" * 1500 + b"]" * 1500])
+def test_malformed_publish_response_is_rejected(body):
+    class Endpoint(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        a, b = Identity.generate(), Identity.generate()
+        da, db = descriptor(a, X25519PrivateKey.generate()), descriptor(b, X25519PrivateKey.generate())
+        transport = NtfyTransport(f"http://127.0.0.1:{server.server_port}", allow_local_http=True)
+        with pytest.raises(ValueError):
+            transport.publish("test", seal(a, db, b.peer_id, "test"), da)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()

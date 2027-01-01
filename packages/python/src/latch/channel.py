@@ -51,7 +51,10 @@ class Channel:
         self.peer = None
         if (self.root / "peer.json").exists():
             self.peer = verify_descriptor(_read(self.root / "peer.json"), self.config["peer_id"])
-        if transport is None and (self.root / "routes.json").exists():
+        if os.path.lexists(self.root / "privacy.json") and (
+                not os.path.lexists(self.root / "routes.json") or transport is not None):
+            raise ValueError("privacy policy requires the configured adaptive transport")
+        if transport is None and os.path.lexists(self.root / "routes.json"):
             from .adaptive import AdaptiveTransport
             transport = AdaptiveTransport(self.root)
         self.transport = transport or NtfyTransport()
@@ -70,9 +73,10 @@ class Channel:
                 CREATE TABLE IF NOT EXISTS outgoing (
                     id TEXT PRIMARY KEY, envelope TEXT NOT NULL, due INTEGER NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0, acked INTEGER NOT NULL DEFAULT 0,
-                    control INTEGER NOT NULL DEFAULT 0);
+                    control INTEGER NOT NULL DEFAULT 0, kind TEXT);
                 CREATE TABLE IF NOT EXISTS incoming (
                     id TEXT PRIMARY KEY, envelope TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS inbox_claims (id TEXT PRIMARY KEY, token TEXT NOT NULL, until INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS events (
                     id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS listener (
@@ -98,6 +102,8 @@ class Channel:
                 INSERT OR IGNORE INTO negotiation(singleton) VALUES(1);
             """)
             db.execute("BEGIN IMMEDIATE")
+            if "kind" not in {column[1] for column in db.execute("PRAGMA table_info(outgoing)")}:
+                db.execute("ALTER TABLE outgoing ADD COLUMN kind TEXT")
             for table in ("listener", "supervisor"):
                 columns = {column[1] for column in db.execute("PRAGMA table_info(" + table + ")")}
                 if "pid" not in columns:
@@ -124,9 +130,9 @@ class Channel:
         envelope = seal(self.identity, self.peer, self.peer["peer_id"], canonical(packet).decode())
         if len(canonical(envelope)) > 4096:
             raise ValueError("encoded message exceeds ntfy limit")
-        db.execute("INSERT INTO outgoing(id,envelope,due,acked,control) VALUES(?,?,?,?,?)",
+        db.execute("INSERT INTO outgoing(id,envelope,due,acked,control,kind) VALUES(?,?,?,?,?,?)",
                    (envelope["id"], canonical(envelope).decode(), int(time.time()),
-                    int(kind == "ack"), int(kind == "ack")))
+                    int(kind == "ack"), int(kind == "ack"), kind))
         return envelope["id"]
 
     def _queue_ack(self, db, reply):
@@ -177,6 +183,7 @@ class Channel:
         return {"legacy": enabled}
 
     def send_legacy(self, text):
+        self._require_legacy_encryption_allowed()
         if not isinstance(text, str) or not 1 <= len(text.encode()) <= MAX_TEXT:
             raise ValueError("message must contain 1 to 2000 UTF-8 bytes")
         with closing(self.connect()) as db, db:
@@ -198,6 +205,7 @@ class Channel:
             raise ValueError("channel is closed")
 
     def send_typed(self, value, *, allow_sensitive=False, allow_cancel=False):
+        self._require_legacy_encryption_allowed()
         policy, registry = load_policy(self.root)
         registry.validate(value)
         if value["type"] not in policy["types"]:
@@ -246,6 +254,7 @@ class Channel:
                            {self.peer["peer_id"]: policy["actions"]}, handlers)
 
     def submit_task(self, action, arguments, *, authorized=False):
+        self._require_legacy_encryption_allowed()
         if not authorized:
             raise PermissionError("task dispatch requires local authorization")
         with closing(self.connect()) as db:
@@ -253,6 +262,10 @@ class Channel:
             if TASKS not in json.loads(db.execute("SELECT features FROM capabilities").fetchone()[0]):
                 raise PermissionError("task support not negotiated")
         return self.task_runtime().submit(self.peer["peer_id"], action, arguments)
+
+    def _require_legacy_encryption_allowed(self):
+        if os.path.lexists(self.root / "ratchet-required"):
+            raise PermissionError("use the ratchet API for application messages")
 
     def request_task(self, action, arguments, *, authorized=False):
         return self.submit_task(action, arguments, authorized=authorized)
@@ -339,10 +352,13 @@ class Channel:
         return row
 
     def inbox(self):
+        if os.path.lexists(self.root / "ratchet-required"):
+            raise PermissionError("use the ratchet API for application messages")
         result = []
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            for row in db.execute("SELECT * FROM incoming WHERE seen=0 ORDER BY rowid").fetchall():
+            for row in db.execute("""SELECT * FROM incoming WHERE seen=0 AND id NOT IN
+                                    (SELECT id FROM inbox_claims WHERE until>?) ORDER BY rowid""", (int(time.time()),)).fetchall():
                 envelope = json.loads(row["envelope"])
                 packet = json.loads(open_envelope(envelope, self.peer, self.identity, self.box,
                                                   now=envelope["created"]))
@@ -352,6 +368,42 @@ class Channel:
                     result.append({"id": row["id"], "label": packet["label"], "text": packet["body"]})
                 db.execute("UPDATE incoming SET seen=1 WHERE id=?", (row["id"],))
         return result
+
+    def claim_inbox(self, seconds=60, limit=20):
+        """Lease messages until the application explicitly completes them."""
+        if os.path.lexists(self.root / "ratchet-required"):
+            raise PermissionError("use the ratchet API for application messages")
+        if type(seconds) is not int or not 5 <= seconds <= 3600 or type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("invalid inbox lease")
+        now = int(time.time())
+        result = []
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM inbox_claims WHERE until<=?", (now,))
+            rows = db.execute("""SELECT * FROM incoming WHERE seen=0 AND id NOT IN
+                                 (SELECT id FROM inbox_claims) ORDER BY rowid LIMIT ?""", (limit,)).fetchall()
+            for row in rows:
+                envelope = json.loads(row["envelope"])
+                packet = json.loads(open_envelope(envelope, self.peer, self.identity, self.box, now=envelope["created"]))
+                token = secrets.token_hex(32)
+                db.execute("INSERT INTO inbox_claims VALUES(?,?,?)", (row["id"], token, now + seconds))
+                result.append({"id": row["id"], "token": token, "lease_until": now + seconds,
+                               "label": packet["label"], "value" if packet["kind"] == "typed" else "text": packet["body"]})
+        return result
+
+    def complete_inbox(self, message_id, token):
+        _uuid(message_id)
+        if not isinstance(token, str) or len(token) != 64:
+            raise ValueError("invalid inbox token")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute("""UPDATE incoming SET seen=1 WHERE id=? AND seen=0 AND id IN
+                                    (SELECT id FROM inbox_claims WHERE id=? AND token=? AND until>?)""",
+                                 (message_id, message_id, token, int(time.time()))).rowcount
+            if not changed:
+                raise ValueError("inbox lease missing or expired")
+            db.execute("DELETE FROM inbox_claims WHERE id=?", (message_id,))
+        return {"id": message_id, "status": "completed"}
 
     def tick(self, *, token=None):
         now = int(time.time())
@@ -390,6 +442,11 @@ class Channel:
             try:
                 packet = _json(open_envelope(envelope, self.peer, self.identity, self.box))
             except (ValueError, UnicodeError, InvalidTag, RecursionError):
+                continue
+            if os.path.lexists(self.root / "ratchet-required") and (
+                    isinstance(packet, dict) and packet.get("type") in (
+                        "latch.task.v1", "latch.task.result.v1", "latch.task.receipt.v1")
+                    or isinstance(packet, dict) and packet.get("kind") in ("message", "typed")):
                 continue
             if isinstance(packet, dict) and packet.get("type") in (
                     "latch.task.v1", "latch.task.result.v1", "latch.task.receipt.v1"):
@@ -511,15 +568,17 @@ class Channel:
                                (envelope["id"], canonical(envelope).decode()))
         if remote_closed:
             self.cancel_task_delivery()
-        if runtime:
+        if runtime and not os.path.lexists(self.root / "ratchet-required"):
             with closing(self.connect()) as db:
                 active = self._owns_listener(db, token) and db.execute(
                     "SELECT desired FROM state").fetchone()[0] == 1
             if active:
                 runtime.dispatch()
         with closing(self.connect()) as db:
-            due = db.execute("SELECT * FROM outgoing WHERE acked=0 AND control=0 AND due<=? AND attempts<12 ORDER BY due,rowid LIMIT 20",
-                             (now,)).fetchall()
+            required = int(os.path.lexists(self.root / "ratchet-required"))
+            due = db.execute("""SELECT * FROM outgoing WHERE acked=0 AND control=0 AND due<=? AND attempts<12
+                                AND (?=0 OR kind IN ('open','close','ack')) ORDER BY due,rowid LIMIT 20""",
+                             (now, required)).fetchall()
             # ACK packets need one publish, so they are represented separately below.
             controls = db.execute("SELECT * FROM outgoing WHERE control=1 AND attempts<12 AND due<=? ORDER BY due,rowid LIMIT 20",
                                   (now,)).fetchall()
@@ -536,6 +595,8 @@ class Channel:
             batch = batch[:4]
         batch_started = time.monotonic()
         for row in batch:
+            if os.path.lexists(self.root / "ratchet-required") and row["kind"] not in ("open", "close", "ack"):
+                continue
             if adaptive and time.monotonic() - batch_started >= 20:
                 break
             with closing(self.connect()) as db:
@@ -558,7 +619,8 @@ class Channel:
             if not self._owns_listener(db, token):
                 return False
             row = db.execute("SELECT desired FROM state").fetchone()
-            if row[0] == 2 and not db.execute("SELECT 1 FROM outgoing WHERE acked=0 AND attempts<12").fetchone() and not db.execute(
+            required = int(os.path.lexists(self.root / "ratchet-required"))
+            if row[0] == 2 and not db.execute("SELECT 1 FROM outgoing WHERE acked=0 AND attempts<12 AND (?=0 OR kind IN ('open','close','ack'))", (required,)).fetchone() and not db.execute(
                     "SELECT 1 FROM outgoing WHERE control=1 AND attempts<12").fetchone():
                 db.execute("UPDATE state SET desired=0,heartbeat=0")
                 return False
@@ -781,6 +843,10 @@ def main():
     sub = commands.add_parser("compat", help="Configure explicit legacy text compatibility")
     sub.add_argument("mode", choices=("on", "off"))
     commands.add_parser("inbox")
+    sub = commands.add_parser("inbox-claim", help="Lease inbox messages for explicit completion")
+    sub.add_argument("--seconds", type=int, default=60)
+    sub.add_argument("--limit", type=int, default=20)
+    commands.add_parser("inbox-complete", help="Read an id and lease token as JSON from stdin")
     sub = commands.add_parser("wait", help="Wait briefly for unread messages")
     sub.add_argument("--seconds", type=int, default=30)
     commands.add_parser("status")
@@ -916,6 +982,13 @@ def main():
                 result = channel.set_legacy(args.mode == "on")
             elif args.command == "inbox":
                 result = {"messages": channel.inbox()}
+            elif args.command == "inbox-claim":
+                result = {"messages": channel.claim_inbox(args.seconds, args.limit)}
+            elif args.command == "inbox-complete":
+                data = _json(sys.stdin.read(1025))
+                if not isinstance(data, dict) or set(data) != {"id", "token"}:
+                    raise ValueError("invalid inbox completion")
+                result = channel.complete_inbox(data["id"], data["token"])
             elif args.command == "wait":
                 if not 1 <= args.seconds <= 60:
                     raise ValueError("wait duration must be from 1 to 60 seconds")

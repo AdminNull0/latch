@@ -1,13 +1,17 @@
-FROM node:22-bookworm-slim AS node
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
 WORKDIR /deps
 COPY packages/node/package.json packages/node/package-lock.json ./
 RUN npm ci --ignore-scripts
 
-FROM python:3.12-bookworm
+FROM binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d AS ntfy
+
+FROM python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=ntfy /usr/bin/ntfy /usr/local/bin/ntfy
 WORKDIR /app
 COPY packages/python /app/packages/python
-RUN pip install --no-cache-dir -e "/app/packages/python[dev,quic,ice,secure-mail]"
+RUN python -m pip install --no-cache-dir --upgrade pip==26.3.1
+RUN pip install --no-cache-dir -e "/app/packages/python[dev,quic,ice,secure-mail,ratchet,iroh]"
 RUN pip install --no-cache-dir "PyYAML>=6,<7"
 COPY packages/node /app/packages/node
 COPY --from=node /deps/node_modules /app/packages/node/node_modules

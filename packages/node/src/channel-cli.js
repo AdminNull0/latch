@@ -64,7 +64,7 @@ async function main() {
     help: { type: 'boolean', short: 'h' },
     state: { type: 'string', default: join(homedir(), '.latch', 'channel') }, label: { type: 'string' },
     offer: { type: 'string' }, output: { type: 'string' }, 'offer-out': { type: 'string' },
-    'expected-peer-id': { type: 'string' }, seconds: { type: 'string' }, parameters: { type: 'string' },
+    'expected-peer-id': { type: 'string' }, seconds: { type: 'string' }, limit: { type: 'string' }, parameters: { type: 'string' },
     'allow-task': { type: 'boolean' }, 'allow-sensitive': { type: 'boolean' }, file: { type: 'string' },
     open: { type: 'boolean' },
   } })
@@ -115,6 +115,14 @@ async function main() {
   if (cmd === 'send-legacy') { write({ id: await channel.sendLegacy(await input()) }); return }
   if (cmd === 'compat' && ['on', 'off'].includes(arg)) { channel.setLegacy(arg === 'on'); write({ legacy: arg === 'on' }); return }
   if (cmd === 'inbox') { write({ messages: await channel.inbox() }); return }
+  if (cmd === 'inbox-claim') {
+    write({ messages: await channel.claimInbox(f.seconds ? Number(f.seconds) : 60, f.limit ? Number(f.limit) : 20) }); return
+  }
+  if (cmd === 'inbox-complete') {
+    const data = parseCommandJson(await input())
+    if (!data || Object.keys(data).sort().join(',') !== 'id,token') fail()
+    write(channel.completeInbox(data.id, data.token)); return
+  }
   if (cmd === 'wait') {
     const duration = f.seconds ? seconds : 30
     if (!Number.isInteger(duration) || duration < 1 || duration > 60) fail()

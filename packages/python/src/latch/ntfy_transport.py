@@ -63,8 +63,12 @@ class NtfyTransport:
             data = response.read(8193)
             if len(data) > 8192:
                 raise ValueError("oversized publish response")
-            event = json.loads(data)
-            if event.get("event") != "message" or event.get("topic") != topic:
+            try:
+                event = json.loads(data)
+            except (ValueError, RecursionError) as exc:
+                raise ValueError("invalid publish response") from exc
+            if (not isinstance(event, dict) or event.get("event") != "message" or event.get("topic") != topic
+                    or not isinstance(event.get("id"), str) or not 1 <= len(event["id"]) <= 128):
                 raise ValueError("unexpected publish response")
             return event["id"]
 
@@ -107,7 +111,7 @@ class NtfyTransport:
                     continue
                 verify_envelope(envelope, descriptor)
                 result.append((event_id, envelope))
-            except (ValueError, TypeError, KeyError, AttributeError, InvalidTag):
+            except (ValueError, TypeError, KeyError, AttributeError, RecursionError, InvalidTag):
                 continue
         return result
 

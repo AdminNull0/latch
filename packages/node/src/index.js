@@ -22,5 +22,6 @@ export { TypeRegistry, commandTypes, typedMessage, parseCommand, expandMacro,
   sealCommandMessage, openCommandMessage, sealChannelControl, openChannelPacket,
   submitCommandTask, authorizeCommandMessage, CommandClient } from './commands.js'
 export { Channel } from './channel.js'
+export { runRatchet } from './ratchet.js'
 export { setupChannel, channelOffer, pairChannel, labelChannel } from './channel-state.js'
 export { loadChannelPolicy, validateChannelPolicy } from './channel-policy.js'

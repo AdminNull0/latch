@@ -1,7 +1,7 @@
 /** Opt-in Python/Iroh bridge. Envelopes stay signed and encrypted across routes. */
 import { execFile, spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { NtfyTransport } from './ntfy.js'
 import { verifyMailEnvelope } from './secure-mail.js'
 
@@ -10,7 +10,25 @@ export class AdaptiveTransport {
     this.root = resolve(directory)
     this.python = python
     this.topic = JSON.parse(readFileSync(join(this.root, 'channel.json'), 'utf8')).topic
-    this.routes = JSON.parse(readFileSync(join(this.root, 'routes.json'), 'utf8')).routes
+    const config = JSON.parse(readFileSync(join(this.root, 'routes.json'), 'utf8'))
+    this.routes = config.routes
+    if (Object.keys(config).sort().join(',') !== 'routes,v' || config.v !== 1 ||
+      !Array.isArray(this.routes) || !this.routes.length || new Set(this.routes).size !== this.routes.length ||
+      this.routes.some(r => !['iroh', 'ntfy'].includes(r))) throw new Error('invalid transport routes')
+    const privacyPath = join(this.root, 'privacy.json')
+    let privacyPresent = true
+    try { lstatSync(privacyPath) } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      privacyPresent = false
+    }
+    if (privacyPresent) {
+      const policy = JSON.parse(readFileSync(privacyPath, 'utf8'))
+      if (!policy || Object.keys(policy).sort().join(',') !== 'allowed_routes,v' || policy.v !== 1 ||
+        !Array.isArray(policy.allowed_routes) || !policy.allowed_routes.length ||
+        new Set(policy.allowed_routes).size !== policy.allowed_routes.length ||
+        policy.allowed_routes.some(r => !['iroh', 'ntfy'].includes(r)) ||
+        this.routes.some(r => !policy.allowed_routes.includes(r))) throw new Error('transport privacy policy rejected')
+    }
     this.ntfy = new NtfyTransport()
     this.worker = null
   }

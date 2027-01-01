@@ -24,7 +24,8 @@ export class NtfyTransport {
       throw error
     }
     const event = JSON.parse(await bounded(res, 8192))
-    if (event.event !== 'message' || event.topic !== topic || typeof event.id !== 'string') throw new Error('invalid ntfy response')
+    if (!event || event.event !== 'message' || event.topic !== topic || typeof event.id !== 'string' ||
+        event.id.length < 1 || event.id.length > 128) throw new Error('invalid ntfy response')
     return event.id
   }
   async readEnvelopes(topic, recipient, trusted) {

@@ -42,8 +42,9 @@ function loadBox(path) {
 }
 const schema = [
   'CREATE TABLE IF NOT EXISTS state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),session TEXT NOT NULL,owner TEXT NOT NULL,desired INTEGER NOT NULL DEFAULT 0,deadline INTEGER NOT NULL DEFAULT 0,heartbeat INTEGER NOT NULL DEFAULT 0,remote INTEGER NOT NULL DEFAULT 0,opened INTEGER NOT NULL DEFAULT 0,accept_after INTEGER NOT NULL DEFAULT 0)',
-  'CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,envelope TEXT NOT NULL,due INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,acked INTEGER NOT NULL DEFAULT 0,control INTEGER NOT NULL DEFAULT 0)',
+  'CREATE TABLE IF NOT EXISTS outgoing(id TEXT PRIMARY KEY,envelope TEXT NOT NULL,due INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,acked INTEGER NOT NULL DEFAULT 0,control INTEGER NOT NULL DEFAULT 0,kind TEXT)',
   'CREATE TABLE IF NOT EXISTS incoming(id TEXT PRIMARY KEY,envelope TEXT NOT NULL,seen INTEGER NOT NULL DEFAULT 0)',
+  'CREATE TABLE IF NOT EXISTS inbox_claims(id TEXT PRIMARY KEY,token TEXT NOT NULL,until INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,expires INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS listener(singleton INTEGER PRIMARY KEY CHECK(singleton=1),token TEXT,until INTEGER NOT NULL DEFAULT 0,error TEXT)',
   'INSERT OR IGNORE INTO listener(singleton) VALUES(1)',
@@ -68,6 +69,8 @@ export class Channel {
       Buffer.byteLength(this.config.label) >= 1 && Buffer.byteLength(this.config.label) <= 80)
     this.session = this.config.session
     this.peer = verifyMailDescriptor(read(join(this.root, 'peer.json')), this.config.peer_id)
+    requireValid(!lstatExists(join(this.root, 'privacy.json')) ||
+      (lstatExists(join(this.root, 'routes.json')) && transport == null))
     this.transport = transport ?? (lstatExists(join(this.root, 'routes.json'))
       ? new AdaptiveTransport(this.root) : new NtfyTransport())
     this.transport.url(this.config.topic)
@@ -77,6 +80,8 @@ export class Channel {
     this.db(db => {
       db.exec(schema)
       transaction(db, () => {
+        if (!db.prepare('PRAGMA table_info(outgoing)').all().some(c => c.name === 'kind'))
+          db.exec('ALTER TABLE outgoing ADD COLUMN kind TEXT')
         for (const table of ['listener', 'supervisor']) {
           const columns = db.prepare('PRAGMA table_info(' + table + ')').all().map(c => c.name)
           if (!columns.includes('pid'))
@@ -102,8 +107,8 @@ export class Channel {
     return env
   }
   put(db, env, kind) {
-    run(db, 'INSERT OR IGNORE INTO outgoing(id,envelope,due,acked,control) VALUES(?,?,?,?,?)',
-      env.id, json(env), now(), +(kind === 'ack'), +(kind === 'ack'))
+    run(db, 'INSERT OR IGNORE INTO outgoing(id,envelope,due,acked,control,kind) VALUES(?,?,?,?,?,?)',
+      env.id, json(env), now(), +(kind === 'ack'), +(kind === 'ack'), kind)
   }
   putAck(db, env, reply) {
     const row = one(db, 'SELECT q.queued,o.attempts FROM ack_queue q LEFT JOIN outgoing o ON o.id=q.outgoing_id WHERE q.reply=?', reply)
@@ -152,6 +157,7 @@ export class Channel {
     return features
   }
   async sendTyped(value, { allowSensitive = false, allowCancel = false } = {}) {
+    requireValid(!lstatExists(join(this.root, 'ratchet-required')))
     const { policy, registry } = loadChannelPolicy(this.root)
     registry.validate(value)
     requireValid(policy.types.includes(value.type) &&
@@ -182,6 +188,7 @@ export class Channel {
     this.db(db => run(db, 'UPDATE negotiation SET legacy=?', +enabled))
   }
   async sendLegacy(text) {
+    requireValid(!lstatExists(join(this.root, 'ratchet-required')))
     requireValid(typeof text === 'string' && Buffer.byteLength(text) >= 1 && Buffer.byteLength(text) <= 2000)
     const env = await this.prepare('message', text)
     this.db(db => transaction(db, () => {
@@ -198,6 +205,7 @@ export class Channel {
       new Map([[this.peer.peer_id, policy.actions]]), { 'tool.echo': args => args, ...this.handlers })
   }
   async submitTask(action, args, { authorized = false } = {}) {
+    requireValid(!lstatExists(join(this.root, 'ratchet-required')))
     requireValid(authorized === true)
     this.db(db => requireValid(this.requireOpen(db).includes(TASKS)))
     return this.taskRuntime().submit(this.peer.peer_id, action, args)
@@ -275,19 +283,55 @@ export class Channel {
     })
   }
   async inbox() {
-    const rows = this.db(db => one(db, 'SELECT COUNT(*) AS n FROM incoming WHERE seen=0').n
-      ? db.prepare('SELECT * FROM incoming WHERE seen=0 ORDER BY rowid').all() : [])
+    requireValid(!lstatExists(join(this.root, 'ratchet-required')))
+      const rows = this.db(db => db.prepare('SELECT * FROM incoming WHERE seen=0 AND id NOT IN ' +
+        '(SELECT id FROM inbox_claims WHERE until>?) ORDER BY rowid').all(now()))
     const result = []
     for (const row of rows) {
       const env = JSON.parse(row.envelope)
       // Verify at receipt time even when the envelope has since expired.
       const packet = await this.openStored(env)
-      const changed = this.db(db => run(db, 'UPDATE incoming SET seen=1 WHERE id=? AND seen=0', row.id).changes)
+        const changed = this.db(db => run(db, 'UPDATE incoming SET seen=1 WHERE id=? AND seen=0 AND id NOT IN ' +
+          '(SELECT id FROM inbox_claims WHERE until>?)', row.id, now()).changes)
       if (changed) result.push({ id: row.id, label: packet.label,
         ...(packet.kind === 'typed' ? { value: packet.body } : { text: packet.body }) })
     }
     return result
   }
+
+    async claimInbox(seconds = 60, limit = 20) {
+      requireValid(!lstatExists(join(this.root, 'ratchet-required')))
+      requireValid(Number.isInteger(seconds) && seconds >= 5 && seconds <= 3600 &&
+        Number.isInteger(limit) && limit >= 1 && limit <= 100)
+      const rows = this.db(db => db.prepare('SELECT * FROM incoming WHERE seen=0 AND id NOT IN ' +
+        '(SELECT id FROM inbox_claims WHERE until>?) ORDER BY rowid LIMIT ?').all(now(), limit))
+      const decoded = []
+      for (const row of rows) decoded.push([row, await this.openStored(JSON.parse(row.envelope))])
+      return this.db(db => transaction(db, () => {
+        const t = now(), result = []
+        run(db, 'DELETE FROM inbox_claims WHERE until<=?', t)
+        for (const [row, packet] of decoded) {
+          if (!one(db, 'SELECT id FROM incoming WHERE id=? AND seen=0', row.id) ||
+            one(db, 'SELECT id FROM inbox_claims WHERE id=?', row.id)) continue
+          const token = randomBytes(32).toString('hex'), until = t + seconds
+          run(db, 'INSERT INTO inbox_claims VALUES(?,?,?)', row.id, token, until)
+          result.push({ id: row.id, token, lease_until: until, label: packet.label,
+            ...(packet.kind === 'typed' ? { value: packet.body } : { text: packet.body }) })
+        }
+        return result
+      }))
+    }
+
+    completeInbox(id, token) {
+      requireValid(uuid(id) && typeof token === 'string' && /^[0-9a-f]{64}$/.test(token))
+      return this.db(db => transaction(db, () => {
+        const changed = run(db, 'UPDATE incoming SET seen=1 WHERE id=? AND seen=0 AND id IN ' +
+          '(SELECT id FROM inbox_claims WHERE id=? AND token=? AND until>?)', id, id, token, now()).changes
+        requireValid(changed)
+        run(db, 'DELETE FROM inbox_claims WHERE id=?', id)
+        return { id, status: 'completed' }
+      }))
+    }
   async openStored(env) {
     return parseCommandJson(await openMail(env, this.peer, this.identity, this.box, { now: env.created }))
   }
@@ -320,6 +364,9 @@ export class Channel {
       if (this.db(db => one(db, 'SELECT 1 FROM events WHERE id=?', eventId + ':' + env.id))) continue
       let p
       try { p = parseCommandJson(await openMail(env, this.peer, this.identity, this.box)) } catch { continue }
+      if (lstatExists(join(this.root, 'ratchet-required')) &&
+        (['latch.task.v1', 'latch.task.result.v1', 'latch.task.receipt.v1'].includes(p?.type) ||
+          ['typed', 'message'].includes(p?.kind))) continue
       if (['latch.task.v1', 'latch.task.result.v1', 'latch.task.receipt.v1'].includes(p?.type)) {
         const accept = this.db(db => {
           const s = one(db, 'SELECT * FROM state')
@@ -390,11 +437,11 @@ export class Channel {
       }))
       if (accepted && p.kind === 'close') this.cancelDeliveries()
     }
-    if (this.db(db => this.owns(db, token) && one(db, 'SELECT desired FROM state').desired === 1) &&
+    if (!lstatExists(join(this.root, 'ratchet-required')) && this.db(db => this.owns(db, token) && one(db, 'SELECT desired FROM state').desired === 1) &&
         lstatExists(join(this.root, 'tasks.sqlite'))) await this.taskRuntime().dispatch()
     const due = this.db(db => [
       ...db.prepare('SELECT * FROM outgoing WHERE control=1 AND attempts<12 AND due<=? ORDER BY due,rowid LIMIT 20').all(t),
-      ...db.prepare('SELECT * FROM outgoing WHERE acked=0 AND control=0 AND attempts<12 AND due<=? ORDER BY due,rowid LIMIT 20').all(t)])
+      ...db.prepare("SELECT * FROM outgoing WHERE acked=0 AND control=0 AND attempts<12 AND due<=? AND (?=0 OR kind IN ('open','close','ack')) ORDER BY due,rowid LIMIT 20").all(t, +lstatExists(join(this.root, 'ratchet-required')))])
     const adaptive = lstatExists(join(this.root, 'routes.json'))
     let batch = due
     if (adaptive) {
@@ -408,6 +455,7 @@ export class Channel {
     }
     const batchStarted = Date.now()
     for (const row of batch) {
+      if (lstatExists(join(this.root, 'ratchet-required')) && !['open', 'close', 'ack'].includes(row.kind)) continue
       if (adaptive && Date.now() - batchStarted >= 20000) break
       if (!this.db(db => this.owns(db, token) && one(db, 'SELECT desired FROM state').desired !== 0)) return false
       let success = false
@@ -418,7 +466,7 @@ export class Channel {
     return this.db(db => transaction(db, () => {
       if (!this.owns(db, token)) return false
       if (one(db, 'SELECT desired FROM state').desired === 2 &&
-          !one(db, 'SELECT 1 FROM outgoing WHERE (acked=0 OR control=1) AND attempts<12')) {
+          !one(db, "SELECT 1 FROM outgoing WHERE (acked=0 OR control=1) AND attempts<12 AND (?=0 OR kind IN ('open','close','ack'))", +lstatExists(join(this.root, 'ratchet-required')))) {
         run(db, 'UPDATE state SET desired=0,heartbeat=0'); return false
       }
       return true

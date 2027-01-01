@@ -13,8 +13,11 @@ import zipfile
 
 def safe(name):
     p = pathlib.PurePosixPath(name)
-    return (not p.is_absolute() and ".." not in p.parts and
-            not re.search(r"(^|/)(identity\.json|box\.pem|\.env)(/|$)|\.(key|pem|db|sqlite)$", name, re.I))
+    return (not p.is_absolute() and ".." not in p.parts and "\\" not in name and
+            not re.match(r"^[a-zA-Z]:", name) and
+            not re.search(r"(^|/)([^/]*identity[^/]*\.json|box\.json|ratchet-key\.json|"
+                          r"[^/]*box-key[^/]*\.json|\.env(?:\.[^/]*)?)(/|$)|"
+                          r"\.(key|pem|db|sqlite|invite)(?:-(?:wal|shm|journal))?$", name, re.I))
 
 
 def main():

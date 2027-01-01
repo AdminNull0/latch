@@ -23,7 +23,7 @@ export function buildTlsMaterial(identity) {
     keySize: 2048,
     algorithm: 'sha256',
     days: 30,
-    extensions: [{ name: 'basicConstraints', cA: true }],
+    extensions: [{ name: 'basicConstraints', cA: false }],
   })
   return { certPem: pems.cert, keyPem: pems.private }
 }

@@ -104,9 +104,10 @@ def test_supervisor_reclaims_dead_process_leases(tmp_path, runtime):
         while time.monotonic() < end and supervisor.poll() is None:
             with closing(c.connect()) as db:
                 s = db.execute("SELECT pid,child_pid FROM supervisor").fetchone()
-                l = db.execute("SELECT pid FROM listener").fetchone()
-            if s["pid"] == supervisor.pid and l["pid"] and l["pid"] == s["child_pid"]:
-                return l["pid"]
+                l = db.execute("SELECT pid,started FROM listener").fetchone()
+                if (s["pid"] == supervisor.pid and l["pid"] and l["pid"] != supervisor.pid
+                        and l["pid"] == s["child_pid"] and process_alive(l["pid"], l["started"])):
+                    return l["pid"]
             time.sleep(0.2)
         pytest.fail("supervisor did not acquire the stale leases")
     first = launch()
@@ -114,6 +115,7 @@ def test_supervisor_reclaims_dead_process_leases(tmp_path, runtime):
     child = None
     try:
         child = wait_for_child(first)
+        old_start = process_start(child)
         first.kill()
         first.wait(timeout=5)
         os.kill(child, signal.SIGKILL)
@@ -123,7 +125,8 @@ def test_supervisor_reclaims_dead_process_leases(tmp_path, runtime):
         assert not c.status()["listener_alive"]
         second = launch()
         new_child = wait_for_child(second)
-        assert new_child != child and c.status()["supervisor_alive"]
+        assert (new_child, process_start(new_child)) != (child, old_start)
+        assert c.status()["supervisor_alive"]
     finally:
         c.stop()
         for proc in (first, second):

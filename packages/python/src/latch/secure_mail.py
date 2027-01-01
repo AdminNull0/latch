@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import ssl
+import stat
 import sys
 import threading
 import time
@@ -147,8 +148,10 @@ def _private_database(path):
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
+        info = os.lstat(path)
+        _require(stat.S_ISREG(info.st_mode))
         if os.name == "posix":
-            _require(os.stat(path).st_mode & 0o077 == 0)
+            _require(info.st_uid == os.getuid() and info.st_mode & 0o077 == 0)
     else:
         os.close(fd)
 
@@ -363,7 +366,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.store.ack(peer, data["seq"])
                 result = {"ok": True}
             self._reply(200, result)
-        except (ValueError, TypeError, KeyError, OverflowError, sqlite3.Error, OSError):
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError, sqlite3.Error, OSError):
             self._reply(403, {"error": "request denied"})
 
     def do_GET(self):

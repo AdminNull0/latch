@@ -17,10 +17,11 @@ WORKDIR /src
 COPY packages/python /src
 COPY scripts/verify_release.py /verify_release.py
 COPY --from=node /artifacts /artifacts
+RUN python -m pip install --no-cache-dir --upgrade pip==26.3.1
 RUN pip install --no-cache-dir build==1.2.2.post1 setuptools==80.9.0 wheel==0.45.1 packaging==24.2 pyproject-hooks==1.2.0 \
     && python -m build --no-isolation --outdir /artifacts /src \
-    && pip install --no-cache-dir --target /tmp/runtime "$(echo /artifacts/*.whl)[secure-mail]" cryptography==51.0.1 \
-    && PYTHONPATH=/tmp/runtime python -c "from latch.task_runtime import TaskRuntime; from latch.trust import TrustStore" \
+    && pip install --no-cache-dir --target /tmp/runtime "$(echo /artifacts/*.whl)[secure-mail,ratchet,iroh,quic,ice]" cryptography==51.0.1 \
+    && PYTHONPATH=/tmp/runtime python -c "import vodozemac, iroh, aioquic, aioice; from latch.task_runtime import TaskRuntime; from latch.trust import TrustStore; from latch.ratchet import RatchetStore" \
     && python /verify_release.py /artifacts "$RELEASE_COMMIT" /tmp/runtime
 
 FROM scratch AS artifacts
