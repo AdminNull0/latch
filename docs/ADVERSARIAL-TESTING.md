@@ -46,6 +46,11 @@ runs `run --role initiator --seconds 900` with the offer JSON on standard
 input. Both commands use a separate `ratchet-peer-probe` store by default.
 The peers must already be paired on the same Latch topic.
 
-The probe is a bounded test harness. Restarting it mid-run requires a fresh
-offer. Public ntfy transport exposes connection metadata and can be rate
-limited. Check both final reports for completion and signed acknowledgements.
+The probe is a bounded test harness. To resume either role, retain the same
+state directory and run `run --role ROLE --session SESSION --seconds 900`.
+The journal preserves message IDs, retry deadlines and progress. Keep the
+probe store private and use a fresh offer if the session has expired.
+HTTP 429 and transient failures trigger persistent backoff. Authentication
+and TLS errors stop the probe. Public ntfy transport exposes connection
+metadata and can be rate limited. Check both final reports for completion
+and signed acknowledgements.
