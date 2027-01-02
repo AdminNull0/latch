@@ -42,8 +42,12 @@ def _uuid(value):
 class Channel:
     """A local identity, explicitly pinned peer, and durable encrypted queues."""
 
-    def __init__(self, directory, transport=None):
+    def __init__(self, directory, transport=None, *, production=False):
         self.root = Path(directory).resolve()
+        if production or os.environ.get("LATCH_PRODUCTION") == "1":
+            if (transport is not None or not os.path.lexists(self.root / "routes.json") or
+                    not os.path.lexists(self.root / "privacy.json")):
+                raise ValueError("production_requires_explicit_route_policy")
         self.identity = Identity.load(self.root / "identity.json")
         self.box = _box_key(self.root / "box.json")
         self.public = descriptor(self.identity, self.box)

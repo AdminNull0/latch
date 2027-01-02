@@ -7,7 +7,7 @@ import threading
 import pytest
 
 from latch.adaptive import AdaptiveTransport, validate_routes
-from latch.channel import setup, pair
+from latch.channel import Channel, setup, pair
 from latch.iroh_bridge import ALPN, handle, material, send, inbox, store
 from latch.ntfy_transport import NtfyTransport
 from latch.secure_mail import canonical, seal
@@ -31,6 +31,22 @@ def test_route_configuration():
     for routes in ([], ["ntfy", "ntfy"], ["https://evil.example"], [None]):
         with pytest.raises(ValueError):
             validate_routes({"v": 1, "routes": routes})
+
+
+def test_production_channel_requires_explicit_route_policy(tmp_path):
+    a, _ = paired(tmp_path)
+    with pytest.raises(ValueError, match="production_requires"):
+        Channel(a, production=True)
+    (a / "routes.json").write_text(json.dumps({"v": 1, "routes": ["ntfy"]}))
+    with pytest.raises(ValueError, match="production_requires"):
+        Channel(a, production=True)
+    (a / "privacy.json").write_text(json.dumps({"v": 1, "allowed_routes": ["iroh"]}))
+    with pytest.raises(ValueError, match="privacy policy"):
+        Channel(a, production=True)
+    (a / "privacy.json").write_text(json.dumps({"v": 1, "allowed_routes": ["ntfy"]}))
+    assert Channel(a, production=True).transport.routes == ["ntfy"]
+    with pytest.raises(ValueError, match="production_requires"):
+        Channel(a, transport=object(), production=True)
 
 
 def test_fallback_and_persistent_health(tmp_path):

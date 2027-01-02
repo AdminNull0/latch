@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Identity, InviteError, PeerClient, PeerServer, verifyInvite, readFrame, writeFrame } from '../src/index.js'
 import { handshakeMessage } from '../src/security.js'
 import net from 'node:net'
+import { performance } from 'node:perf_hooks'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -118,6 +119,58 @@ test('policy timeout denies and bounds outstanding work', async () => {
   assert.equal(await runner.permits(() => pending), false)
   assert.equal(await runner.permits(() => true), false)
   finish(true)
+})
+
+test('policy decisions past the deadline are denied even if the timer is delayed', async () => {
+  const runner = new PolicyRunner(1, 10)
+  const block = () => {
+    const until = performance.now() + 50
+    while (performance.now() < until) { /* simulate a blocking integration */ }
+    return true
+  }
+  assert.equal(await runner.permits(block), false)
+  assert.equal(await runner.permits(async () => block()), false)
+  assert.equal(await runner.permits(() => true), true)
+})
+
+test('a late authorization cannot dispatch a task', async () => {
+  const operator = Identity.generate(), agent = Identity.generate()
+  let calls = 0
+  const server = new PeerServer(operator, { policyTimeout: 10, authorize: () => {
+    const until = performance.now() + 50
+    while (performance.now() < until) { /* simulate a blocking integration */ }
+    return true
+  }, onTask: () => { calls++; return { payload: {} } } })
+  await server.start()
+  try {
+    const token = server.invite({ advertiseHost: '127.0.0.1', subjectPeerId: agent.peerId })
+    const result = await new PeerClient(agent).ask(token)
+    assert.equal(result.payload.error, 'access_denied')
+    assert.equal(calls, 0)
+  } finally { await server.stop() }
+})
+
+test('production profile requires TLS, authorization, durable revocation and a pinned peer', async () => {
+  const operator = Identity.generate(), agent = Identity.generate()
+  const dir = mkdtempSync(join(tmpdir(), 'latch-production-'))
+  try {
+    const config = { production: true, authorize: () => true, revocationDb: join(dir, 'revoked.db') }
+    assert.throws(() => new PeerServer(operator, { production: true }), /production_requires/)
+    for (const options of [{ encrypted: false }, { allowBearerInvites: true }, { authorize: null },
+      { revocationDb: ':memory:' }, { revocationDb: '' }]) {
+      assert.throws(() => new PeerServer(operator, { ...config, ...options }), /production_requires/)
+    }
+    for (const options of [{}, { expectedPeerId: 'invalid' }, { expectedPeerId: operator.peerId, encrypted: false }]) {
+      assert.throws(() => new PeerClient(agent, { production: true, ...options }), /production_requires/)
+    }
+    const server = new PeerServer(operator, config)
+    await server.start()
+    try {
+      const token = server.invite({ advertiseHost: '127.0.0.1', subjectPeerId: agent.peerId })
+      const client = new PeerClient(agent, { production: true, expectedPeerId: operator.peerId })
+      assert.equal((await client.ask(token)).type, 'task.result')
+    } finally { await server.stop() }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('registered task checks resource ownership', async () => {

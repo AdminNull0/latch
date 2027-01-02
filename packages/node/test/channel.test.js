@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -21,6 +21,24 @@ test('schema negotiation is deterministic and rejects malformed advertisements',
   assert.throws(() => validateAdvertisement({ ...ad, types: { bad: '123' } }))
   assert.throws(() => validateAdvertisement({ ...ad, features: ['unknown'] }))
   assert.throws(() => validateChannelPolicy({ v: 1, types: ['unknown'], actions: [], extensions: {}, macros: {} }))
+})
+
+test('production channel requires an explicit matching route policy', () => {
+  const root = mkdtempSync(join(tmpdir(), 'latch-production-channel-'))
+  try {
+    const a = join(root, 'a'), b = join(root, 'b')
+    const first = setupChannel(a, 'A')
+    const second = setupChannel(b, 'B', { offer: first, expectedPeerId: first.descriptor.peer_id })
+    pairChannel(a, second, second.descriptor.peer_id)
+    assert.throws(() => new Channel(a, { production: true }))
+    writeFileSync(join(a, 'routes.json'), JSON.stringify({ v: 1, routes: ['ntfy'] }))
+    assert.throws(() => new Channel(a, { production: true }))
+    writeFileSync(join(a, 'privacy.json'), JSON.stringify({ v: 1, allowed_routes: ['iroh'] }))
+    assert.throws(() => new Channel(a, { production: true }))
+    writeFileSync(join(a, 'privacy.json'), JSON.stringify({ v: 1, allowed_routes: ['ntfy'] }))
+    assert.deepEqual(new Channel(a, { production: true }).transport.routes, ['ntfy'])
+    assert.throws(() => new Channel(a, { production: true, transport: {} }))
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('paired state persists and stops without exposing private keys', async () => {

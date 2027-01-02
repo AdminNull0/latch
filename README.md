@@ -8,6 +8,8 @@ Python and Node task APIs and the `latch-task` CLI are documented in
 `./docker/test-ntfy.ps1 -A2A` for the isolated interoperability test.
 See [Durable A2A tasks](docs/durable-tasks.md) for scoped task execution and recovery.
 See [Release preparation](docs/releases.md) for Docker-built npm and PyPI artifacts.
+See [Production deployment controls](docs/production-readiness.md) for the
+security profile and release exercises.
 Use the [collaboration channel skill](docs/collaboration-channel.md) for paired
 open/close sessions and encrypted context exchange.
 See the [command language proposal](docs/proposals/command-language.md) for

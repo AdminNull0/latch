@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import base64
+import re
 import secrets
 import socket
 import ssl
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Callable
 
 from .errors import Err
@@ -52,7 +54,13 @@ class PeerServer:
         on_security_event: Callable[[dict[str, Any]], None] | None = None,
         policy_timeout: float = 3,
         distributed_policy: Callable[[dict[str, str]], bool] | None = None,
+        production: bool = False,
     ) -> None:
+        if production and (not encrypted or allow_bearer_invites or not callable(authorize) or
+                           not isinstance(revocation_db, (str, Path)) or
+                           not str(revocation_db).strip() or str(revocation_db) == ":memory:" or
+                           str(revocation_db).startswith("file:")):
+            raise ValueError("production_requires_tls_authorization_and_persistent_revocation")
         self.identity = identity
         self.host = host
         self.port = port
@@ -569,7 +577,12 @@ class PeerClient:
         task_scopes: dict[str, str] | None = None,
         expected_peer_id: str | None = None,
         dialer: Callable[[str, int, str], socket.socket] | None = None,
+        production: bool = False,
     ) -> None:
+        if production and (not encrypted or tls_insecure_lab or
+                           not isinstance(expected_peer_id, str) or
+                           not re.fullmatch(r"[0-9a-f]{64}", expected_peer_id)):
+            raise ValueError("production_requires_tls_and_expected_peer_id")
         self.identity = identity
         self.encrypted = encrypted
         self.tls_insecure_lab = tls_insecure_lab

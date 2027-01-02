@@ -150,6 +150,7 @@ async def send_on_endpoint(ep, peer, raw, root):
     try:
         stream = await conn.open_bi()
         await stream.send().write_all(struct.pack("!I", len(raw)) + raw)
+        await stream.send().finish()
         if await stream.recv().read_exact(1) != b"K":
             raise OSError("missing transport acknowledgement")
     finally:
@@ -255,6 +256,10 @@ async def handle(connection, root, public, peer):
                 return
             store(root, await recv.read_exact(size), public, peer)
             await send.write_all(b"K")
+            # Closing the connection immediately can discard the queued ACK.
+            # Finish the stream and wait for the peer's transport acknowledgement.
+            await send.finish()
+            await send.stopped()
     except Exception:
         # Untrusted connections never affect the listener or disclose details.
         pass
@@ -321,6 +326,7 @@ async def send(root, raw, address=None):
             try:
                 stream = await conn.open_bi()
                 await stream.send().write_all(struct.pack("!I", len(raw)) + raw)
+                await stream.send().finish()
                 if await stream.recv().read_exact(1) != b"K":
                     raise OSError("missing transport acknowledgement")
             finally:

@@ -85,11 +85,17 @@ export class PolicyRunner {
 
   async permits(callback, ...args) {
     if (this.active >= this.capacity) return false
+    const deadline = performance.now() + this.timeout
     this.active++
     let timer
     const work = Promise.resolve().then(() => callback(...args))
       .then(value => value === true, () => false).finally(() => { this.active-- })
     const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(false), this.timeout) })
-    try { return await Promise.race([work, timeout]) } finally { clearTimeout(timer) }
+    try {
+      const permitted = await Promise.race([work, timeout])
+      // A synchronous callback or a chain of microtasks can delay the timer.
+      // Never accept a decision that arrived after the monotonic deadline.
+      return permitted === true && performance.now() < deadline
+    } finally { clearTimeout(timer) }
   }
 }

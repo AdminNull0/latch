@@ -59,8 +59,12 @@ const schema = [
 ].join(';')
 
 export class Channel {
-  constructor(directory, { transport, handlers = {} } = {}) {
+  constructor(directory, { transport, handlers = {}, production = false } = {}) {
     this.root = resolve(directory)
+    if (production || process.env.LATCH_PRODUCTION === '1') {
+      requireValid(transport == null && lstatExists(join(this.root, 'routes.json')) &&
+        lstatExists(join(this.root, 'privacy.json')))
+    }
     this.identity = Identity.load(join(this.root, 'identity.json'))
     this.box = loadBox(join(this.root, 'box.json'))
     this.public = createMailDescriptor(this.identity, this.box)

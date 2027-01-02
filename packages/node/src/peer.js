@@ -47,7 +47,12 @@ export class PeerServer {
   constructor(identity, { host = '127.0.0.1', port = 0, onTask = null, encrypted = true,
     taskScopes = {}, maxConnections = 64, handshakeTimeout = 10000, idleTimeout = 60000,
     requestsPerMinute = 120, authorize = null, revocationDb = null, allowBearerInvites = false,
-    onSecurityEvent = null, policyTimeout = 3000, distributedPolicy = null } = {}) {
+    onSecurityEvent = null, policyTimeout = 3000, distributedPolicy = null, production = false } = {}) {
+    if (production && (!encrypted || allowBearerInvites || typeof authorize !== 'function' ||
+        typeof revocationDb !== 'string' || !revocationDb.trim() || revocationDb === ':memory:' ||
+        revocationDb.startsWith('file:'))) {
+      throw new Error('production_requires_tls_authorization_and_persistent_revocation')
+    }
     this.identity = identity
     this.host = host
     this.port = port
@@ -416,7 +421,11 @@ export class PeerSession {
 }
 
 export class PeerClient {
-  constructor(identity, { encrypted = true, tlsInsecureLab = false, taskScopes = {}, expectedPeerId = null, dialer = null } = {}) {
+  constructor(identity, { encrypted = true, tlsInsecureLab = false, taskScopes = {}, expectedPeerId = null, dialer = null, production = false } = {}) {
+    if (production && (!encrypted || tlsInsecureLab || typeof expectedPeerId !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(expectedPeerId))) {
+      throw new Error('production_requires_tls_and_expected_peer_id')
+    }
     this.identity = identity
     this.encrypted = encrypted
     this.tlsInsecureLab = tlsInsecureLab

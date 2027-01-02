@@ -126,6 +126,32 @@ def test_policy_timeout_denies():
     assert not runner.permits(lambda: True)
 
 
+def test_production_profile_requires_security_controls(tmp_path):
+    operator, agent = Identity.generate(), Identity.generate()
+    with pytest.raises(ValueError, match="production_requires"):
+        PeerServer(operator, production=True)
+    for options in (
+        {"encrypted": False}, {"allow_bearer_invites": True}, {"authorize": None},
+        {"revocation_db": ":memory:"}, {"revocation_db": ""},
+    ):
+        config = {"authorize": lambda *_: True, "revocation_db": tmp_path / "revoked.db", **options}
+        with pytest.raises(ValueError, match="production_requires"):
+            PeerServer(operator, production=True, **config)
+    for options in ({}, {"expected_peer_id": "invalid"},
+                    {"expected_peer_id": operator.peer_id, "encrypted": False}):
+        with pytest.raises(ValueError, match="production_requires"):
+            PeerClient(agent, production=True, **options)
+    server = PeerServer(operator, production=True, authorize=lambda *_: True,
+                        revocation_db=tmp_path / "revoked.db")
+    server.start()
+    try:
+        token = server.invite(advertise_host="127.0.0.1", subject_peer_id=agent.peer_id)
+        client = PeerClient(agent, production=True, expected_peer_id=operator.peer_id)
+        assert client.ask(token)["type"] == "task.result"
+    finally:
+        server.stop()
+
+
 def test_registered_task_object_authorization():
     operator, owner, other = (Identity.generate() for _ in range(3))
     scopes = {"tool.read": "resource.read"}
