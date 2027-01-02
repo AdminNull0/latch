@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Latch channel health
+
+[Service]
+Type=oneshot
+User=latch
+Group=latch
+ExecStart=/opt/latch/venv/bin/python -m latch.health --state /var/lib/latch/channel --quiet-ok
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

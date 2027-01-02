@@ -50,6 +50,50 @@ depth, expired deliveries, retry exhaustion, route failures and disk space.
 Use inbox leases and application idempotency keys for recoverable processing.
 Signed ACKs confirm storage and do not confirm application execution.
 
+## Health monitoring and recovery
+
+Run the read-only health check in the same PID namespace as the channel.
+
+```sh
+python -m latch.health --state /var/lib/latch/channel
+```
+
+The check returns 0 for healthy, 1 for queue or retry warnings and 2 for
+critical failures or unavailable state. It reports no message bodies or keys.
+The default heartbeat limit is 60 seconds. Adjust `--max-heartbeat`,
+`--max-pending` and `--min-free-bytes` for the deployment. Use `--liveness`
+when a container health check should fail only on critical conditions.
+Queue warnings require investigation and should not trigger a restart loop.
+
+The systemd examples include `latch-channel.service`,
+`latch-health.service` and `latch-health.timer`. Install the units after
+preparing the private state directory and configuring the route policy.
+Adjust executable paths to the installed environment. Start the channel
+with an active session, then enable the timer.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now latch-channel.service latch-health.timer
+systemctl status latch-channel.service latch-health.timer
+journalctl -u latch-health.service
+```
+
+Connect failed health checks and service failures to the deployment's
+alerting system. The timer writes to the journal and does not send pages.
+For Docker, configure a restart policy for unexpected exits and invoke the
+same check with `--liveness` inside the container. Docker health status alone
+does not restart an unhealthy container. Manage session closure explicitly
+to avoid restarting a deliberately closed session.
+
+After a process failure, verify a fresh heartbeat, listener availability
+and signed receipts for a new synthetic message. Preserve the current state
+volume. After disk loss or rollback, establish a fresh authenticated session
+and follow the key recovery procedure. Never run two writers against one
+channel state or restore an old live ratchet snapshot.
+
+These controls recover processes on a surviving host. Host failover requires
+separate fencing and a tested state-recovery design.
+
 ## Release exercises
 
 1. Run the Docker verification and adversarial suites on the release commit.

@@ -6,4 +6,6 @@ RUN pip install --no-cache-dir "./packages/python[iroh,secure-mail,ratchet]"
 RUN mkdir -p /state/channel && chown -R 10001:10001 /state && chmod 0700 /state /state/channel
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 10001:10001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD python -m latch.health --state /state/channel --liveness --quiet-ok || exit 1
 ENTRYPOINT ["latch-channel", "--state", "/state/channel", "server", "run"]

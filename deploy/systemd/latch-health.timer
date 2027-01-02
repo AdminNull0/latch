@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Latch channel health periodically
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=30s
+Unit=latch-health.service
+
+[Install]
+WantedBy=timers.target
